@@ -1,0 +1,8 @@
+uvicorn
+fastapi
+dspy
+mlflow
+sqlalchemy
+psycopg2
+sentence-transformers
+pgvector

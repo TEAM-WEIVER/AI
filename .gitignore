@@ -1,0 +1,7 @@
+.env
+piuda_key_pair.pem
+__pycache__/
+*.pyc
+mlruns/
+venv/
+.DS_Store
