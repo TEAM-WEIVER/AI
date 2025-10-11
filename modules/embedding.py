@@ -1,6 +1,7 @@
 from sentence_transformers import SentenceTransformer
+import numpy as np
 
-from models.extract import ExtractionResult
+from models.extract import ExtractionResult, ExtractionCultureResult
 
 data = {
     "experiences": [
@@ -58,3 +59,21 @@ class Embedding:
         pref_embedding = Embedding.model.encode(preferential_treatment, convert_to_numpy=True) * 0.4
         embedding = (job_embedding + req_embedding + pref_embedding)
         return embedding
+    
+    @staticmethod
+    def schwartz_embedding(schwartz_framework: ExtractionCultureResult):
+        vector = np.array([
+            schwartz_framework.자기방향,
+            schwartz_framework.자극,
+            schwartz_framework.쾌락,
+            schwartz_framework.성취,
+            schwartz_framework.권력,
+            schwartz_framework.안전,
+            schwartz_framework.순응,
+            schwartz_framework.전통,
+            schwartz_framework.호의,
+            schwartz_framework.보편주의
+        ])
+        vector = vector / np.linalg.norm(vector)
+
+        return vector

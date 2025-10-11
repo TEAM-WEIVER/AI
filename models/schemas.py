@@ -18,9 +18,26 @@ class CompanyEmbeddingCreate(BaseModel):
     requirements: str
     preferential_treatment: str
 
-class skillFitResult(BaseModel):
+class SkillFitResult(BaseModel):
     company_id: int
     company_name: str
     jd_id: int
     title: str
     similarity: float
+
+class CultureFitResult(BaseModel):
+    company_id: int
+    company_name: str
+    similarity: float
+
+class ExtractRequest(BaseModel):
+    user_id: int
+    user_name: str
+    question: str
+    answer: str
+
+class MatchRequest(BaseModel):
+    user_id: int
+    education: str
+    experiences: str
+    certifications: str

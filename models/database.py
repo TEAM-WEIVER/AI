@@ -22,3 +22,21 @@ class CompanyEmbedding(Base):
     title = Column(String, nullable=True)
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(768), nullable=False)
+
+class UserCulturefitEmbedding(Base):
+    __tablename__ = "user_culturefit_embeddings"
+
+    embedding_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    user_name = Column(String, nullable=True)
+    original_text = Column(Text, nullable=True)
+    embedding = Column(Vector(10), nullable=False) 
+
+class CompanyCulturefitEmbedding(Base):
+    __tablename__ = "company_culturefit_embeddings"
+
+    embedding_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    company_id = Column(Integer, nullable=False, index=True)
+    company_name = Column(String, nullable=True)
+    original_text = Column(Text, nullable=True)
+    embedding = Column(Vector(10), nullable=False)

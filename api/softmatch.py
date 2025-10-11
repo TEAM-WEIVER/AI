@@ -3,21 +3,38 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from models.extract import ExtractionResult
-from models.evaluation import EvalRequest, EvalResponse, CategoryResult
-from models.schemas import UserEmbeddingCreate, CompanyEmbeddingCreate
-from models.database import UserEmbedding, CompanyEmbedding
-from modules.extract import ResumeExtractionModule
+from models.evaluation import EvalRequest, EvalResponse
+from models.schemas import UserEmbeddingCreate, CompanyEmbeddingCreate, ExtractRequest, MatchRequest
+from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding
+from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
-from modules.search import SearchVector
+from modules.search import SoftMatch
+from modules.hardfilter import HardFilter
 from services.softmatch import make_RV
 from database import get_db
 router = APIRouter()
 
-@router.post("/extract", response_model=ExtractionResult)
+@router.post("/extract_resume", response_model=ExtractionResult)
 def extract_resume(resume_request: str = Body(..., embed=True)):
     result = ResumeExtractionModule.forward(resume_request)
     return result
+
+@router.post("/extract_interview/culturefit")
+def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_db)):
+    result = InterviewExtractionModule.culture(question=req.question, answer=req.answer)
+
+    embedding = Embedding.schwartz_embedding(result)
+    db_embedding = UserCulturefitEmbedding(
+        user_id=req.user_id,
+        user_name=req.user_name,
+        original_text=req.answer,
+        embedding=embedding.tolist()
+    )
+    db.add(db_embedding)
+    db.commit()
+    db.refresh(db_embedding)
+    return db_embedding
 
 @router.post("/evaluate")
 async def evaluate(req: EvalRequest, response_model=EvalResponse):
@@ -89,11 +106,13 @@ def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends
     db.refresh(db_embedding)
     return db_embedding
 
-@router.get("/softmatch/test")
-def test_softmatch(user_id: int, db: Session = Depends(get_db)):
-    RV = make_RV(db, user_id)
+@router.post("/match/test")
+def test_match(req:MatchRequest, db: Session = Depends(get_db)):
+    RV = make_RV(db, req.user_id)
     if RV is None:
         return {"message": "No embeddings found for the given user_id."}
-    results = SearchVector.skill_fit(RV, db)
-    print(results[0].title, results[0].similarity)
-    return results
+    SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
+    results = SM.run()
+    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
+    final_results = HF.run()
+    return final_results
