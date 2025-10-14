@@ -31,4 +31,22 @@ def make_RV(db: Session, user_id: int) -> np.ndarray:
     if norm > 0:
         representative_vector = representative_vector / norm
 
-    return representative_vector        
+    return representative_vector
+
+def insert_technical(db: Session, user_id: int,user_name: str,embeddings, technical_skills: list[str]):
+
+    embeddings_list = []
+    for emb, text in zip(embeddings,technical_skills):
+        db_embedding = UserEmbedding(
+            user_id=user_id,
+            user_name=user_name,
+            original_text=text,
+            embedding=emb.tolist(),
+            category="skill"
+        )
+        embeddings_list.append(db_embedding)
+
+    db.add_all(embeddings_list)
+    db.commit()
+    db.refresh(db_embedding)
+    return db_embedding

@@ -77,3 +77,8 @@ class Embedding:
         vector = vector / np.linalg.norm(vector)
 
         return vector
+    
+    @staticmethod
+    def user_tech_embedding(technical_skills: list[str]):
+        embeddings = Embedding.model.encode(technical_skills, convert_to_numpy=True)
+        return embeddings

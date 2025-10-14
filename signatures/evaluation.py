@@ -1,6 +1,8 @@
 import dspy
 from typing import Dict, Optional, Literal
 
+from models.evaluation import ITEvalResult
+
 RUBRIC = {
     "consistency": {
         4: "자기소개서·이전 답변과 자연스럽게 연결, 맥락 충돌 없음, 답변 전반에 걸쳐 안정된 흐름 유지",
@@ -49,7 +51,10 @@ RUBRIC = {
         3: "필요 기술 빠르게 습득, 개선 피드백 수용, 자기주도 성장 노력 언급",
         2: "권장된 학습 주로 수행, 자기주도 개선·성장 경험 드묾",
         1: "자기주도 학습, 변화·성장 시도 부족",
-    }
+    },
+    "IT": {
+  }
+
 }
 
 
@@ -109,21 +114,17 @@ class AdaptabilityEvalSignature(dspy.Signature):
 
 class TechnicalEvalSignature(dspy.Signature):
     """
-    지원자의 답변을 다음 RUBRIC 기준으로 평가합니다.
-    - 각 역량은 1~4점 척도로 평가
-    - 반드시 답변 속 구체적 단서를 인용하여 점수를 근거(rationales)와 함께 제시
-    - 최종 출력은 JSON 호환 구조
-    - 평가 기준: {technical}
-    """.format(technical=RUBRIC["technical"])
+    기술 면접관의 시각에서 지원자의 답변을 기반으로 특정 스킬의 숙련도를 평가합니다.
+    각 항목별 점수와 이유를 제시하세요
+    """
 
+    role: str = dspy.InputField(desc="지원자의 직무")
+    skill: str = dspy.InputField(desc="평가 받을 지원자의 기술 스택 명")
+
+    question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    technical: Literal[1,2,3,4] = dspy.OutputField(
-        desc="기술 역량 카테고리 점수 (1~4 중 선택) 및 근거. "
-    )
-    rationale: str = dspy.OutputField(
-        desc="지원자의 답변에서 인용 가능한 단서를 포함하여 점수와 연결된 이유를 구체적으로 설명할 것"
-    )
+    technical: ITEvalResult = dspy.OutputField(desc="지원자의 답변에 대한 평가 결과.")
 
 class ProblemSolvingEvalSignature(dspy.Signature):
     """

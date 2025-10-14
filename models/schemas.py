@@ -41,3 +41,11 @@ class MatchRequest(BaseModel):
     education: str
     experiences: str
     certifications: str
+
+class TestTechEvalRequest(BaseModel):
+    user_id: int
+    user_name: str
+    technical_skills: List[str]
+    role: str
+    question: str
+    answer: str

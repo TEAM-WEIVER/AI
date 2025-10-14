@@ -4,14 +4,14 @@ from pydantic import BaseModel
 
 from models.extract import ExtractionResult
 from models.evaluation import EvalRequest, EvalResponse
-from models.schemas import UserEmbeddingCreate, CompanyEmbeddingCreate, ExtractRequest, MatchRequest
+from models.schemas import UserEmbeddingCreate, CompanyEmbeddingCreate, ExtractRequest, MatchRequest, TestTechEvalRequest
 from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding
 from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.search import SoftMatch
 from modules.hardfilter import HardFilter
-from services.softmatch import make_RV
+from services.softmatch import make_RV, insert_technical
 from database import get_db
 router = APIRouter()
 
@@ -42,10 +42,16 @@ async def evaluate(req: EvalRequest, response_model=EvalResponse):
     return result
 
 @router.post("/testEval")
-async def testEVal(answer: str = Body(..., embed=True)):
-    result = EvalModule.testTechnical(answer=answer)
+async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
+    # 1. 기술 평가
+    skill = ",".join(req.technical_skills)
+    result = EvalModule.testTechnical(req.role, req.question, skill, req.answer)
     print(result)
-    return result
+    # 2. 평가 결과 임베딩
+    if(result >= 2):
+        embedding = Embedding.user_tech_embedding(req.technical_skills)
+        insert_technical(db, req.user_id, req.user_name,embedding,req.technical_skills)
+    return {"user_id": req.user_id, "score": result}
 
 data_example = {
     "experiences": [

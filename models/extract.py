@@ -7,9 +7,10 @@ class Experience(BaseModel):
     role: Optional[str]
 
 class ExtractionResult(BaseModel):
-    experiences: List[Experience]
-    technical_skills: List[str]
-    certifications: List[str]
+    role: str = Field(..., description="지원자의 직무 (예: 백엔드 개발자, 데이터 분석가 등)")
+    experiences: List[Experience] = Field(..., description="지원자의 경력 정보 리스트")
+    technical_skills: List[str] = Field(..., description="지원자의 기술 스택 리스트")
+    certifications: List[str] = Field(..., description="지원자의 자격증 리스트")
 
 class ExtractionCultureResult(BaseModel):
     자기방향: float = Field(..., description="자율성, 창의성, 독립적 사고를 중시하는 정도 (0~1)")

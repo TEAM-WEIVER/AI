@@ -27,9 +27,19 @@ class EvalModule:
         return parsed
     
     @staticmethod
-    def testTechnical(answer: str) -> Dict[Literal[1,2,3,4], str]:
+    def testTechnical(role:str, question:str, skill:str, answer: str) -> float:
         evaluator = dspy.Predict(TechnicalEvalSignature)
-        response = evaluator(answer=answer)
+        response = evaluator(role=role,skill=skill,question=question,answer=answer)
+        scores = [
+            getattr(response.technical, field).score
+            for field in response.technical.model_fields
+        ]
+        rationales = [
+            getattr(response.technical, field).rationale
+            for field in response.technical.model_fields
+        ]
+
+        final_score = sum(scores) / len(scores)
 
         mlflow.set_experiment("interview_eval_baseline")
         run_name = f"testUser123_TechnicalEval_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -37,8 +47,8 @@ class EvalModule:
         with mlflow.start_run(run_name=run_name):
             mlflow.log_params({"user_id": "testUser123", "category": "technical"})
             mlflow.log_params({"original": answer})
-            mlflow.log_param("rationale", response.rationale)
+            mlflow.log_param("rationales", " | ".join(rationales))
 
-            mlflow.log_metric("score", response.technical)
+            mlflow.log_metric("score", final_score)
 
-        return response
+        return final_score
