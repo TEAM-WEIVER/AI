@@ -16,7 +16,7 @@ class EvalModule:
     def forward(question: str, answer: str) -> Dict[str, Any]:
         evaluator = dspy.ChainOfThought(ConsistencyEvalSignature)
 
-        response = EvalModule.evaluator(question=question, answer=answer)
+        response = evaluator(question=question, answer=answer)
         parsed = EvalResponse(
             scores={
                 k: CategoryResult(score=response.scores[k], rationale=response.rationales[k])

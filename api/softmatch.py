@@ -37,11 +37,6 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     db.refresh(db_embedding)
     return db_embedding
 
-@router.post("/evaluate",response_model=EvalResponse)
-async def evaluate(req: EvalRequest):
-    result = EvalModule.forward(question=req.question, answer=req.answer)
-    return result
-
 @router.post("/testEval")
 async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
     # 1. 기술 평가
@@ -91,7 +86,10 @@ def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
     db.add_all(embeddings_list)
     db.commit()
     db.refresh(db_embedding)
-    return db_embedding
+    return {
+        "user_id": data.user_id,
+        "num_embeddings": len(embeddings_list)
+    }
 
 @router.post("/insert_company_embedding")
 def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends(get_db)):

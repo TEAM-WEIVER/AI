@@ -3,6 +3,10 @@ fastapi
 dspy
 mlflow
 sqlalchemy
-psycopg2
+psycopg2-binary
 sentence-transformers
 pgvector
+dspy-ai
+boto3
+litellm
+numpy

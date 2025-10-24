@@ -25,7 +25,7 @@ data = {
 
 class Embedding:
     # 텍스트로 풀어서 리스트 생성
-    model = SentenceTransformer("sentence-transformers/all-mpnet-base-v2")
+    model = SentenceTransformer("sentence-transformers/all-mpnet-base-v2",device='cpu')
 
     @staticmethod
     def resume_embedding(data: ExtractionResult):
@@ -38,10 +38,10 @@ class Embedding:
             texts.append(text)
             categories.append("experience")
 
-        # 기술 스킬
-        for skill in data.technical_skills:
-            texts.append(skill)
-            categories.append("skill")
+        # # 기술 스킬
+        # for skill in data.technical_skills:
+        #     texts.append(skill)
+        #     categories.append("skill")
 
         # 자격증
         for cert in data.certifications:

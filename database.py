@@ -1,7 +1,7 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-DATABASE_URL = "postgresql+psycopg2://igwanhyeong:020809@localhost:5432/piuda"
+DATABASE_URL = "postgresql+psycopg2://piudaadmin:vldnekdntmd1!@piuda-postgresql-vector-db.czwmu86ms4yl.us-east-1.rds.amazonaws.com:5432/postgres"
 
 engine = create_engine(DATABASE_URL, echo=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
