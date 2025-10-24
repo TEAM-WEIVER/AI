@@ -49,3 +49,16 @@ class TestTechEvalRequest(BaseModel):
     role: str
     question: str
     answer: str
+
+class InterviewRequest(BaseModel):
+    user_id: int
+    user_name: str
+    state: int
+    job: str
+    essays: Optional[str] = None
+    role: str
+    interview_history: Optional[List[str]] = []
+
+class InterviewResponse(BaseModel):
+    result: str
+    state: int

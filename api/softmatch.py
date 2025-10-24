@@ -4,13 +4,14 @@ from pydantic import BaseModel
 
 from models.extract import ExtractionResult
 from models.evaluation import EvalRequest, EvalResponse
-from models.schemas import UserEmbeddingCreate, CompanyEmbeddingCreate, ExtractRequest, MatchRequest, TestTechEvalRequest
+from models.schemas import *
 from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding
 from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.search import SoftMatch
 from modules.hardfilter import HardFilter
+from modules.interview import Interview
 from services.softmatch import make_RV, insert_technical
 from database import get_db
 router = APIRouter()
@@ -36,8 +37,8 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     db.refresh(db_embedding)
     return db_embedding
 
-@router.post("/evaluate")
-async def evaluate(req: EvalRequest, response_model=EvalResponse):
+@router.post("/evaluate",response_model=EvalResponse)
+async def evaluate(req: EvalRequest):
     result = EvalModule.forward(question=req.question, answer=req.answer)
     return result
 
@@ -122,3 +123,9 @@ def test_match(req:MatchRequest, db: Session = Depends(get_db)):
     HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
     final_results = HF.run()
     return final_results
+
+@router.post("/interview", response_model=InterviewResponse)
+def interview(req:InterviewRequest):
+    IM = Interview(job=req.job, essays=req.essays, role=req.role)
+    response = IM.manager(req.interview_history, req.state)
+    return response

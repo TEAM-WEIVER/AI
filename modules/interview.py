@@ -1,5 +1,7 @@
 import dspy
+
 from signatures.interview import SkillAlphaSignature, MangagerSignature
+from models.schemas import InterviewResponse
 
 class Interview:
     job: str
@@ -12,7 +14,7 @@ class Interview:
         self.role = role
 
     @staticmethod
-    def manager(interview_history: list[str],state: int):
+    def manager(interview_history: list[str],state: int) -> InterviewResponse:
         if state != 0:
             history_str = "\n".join(interview_history)
             reaction_evaluator = dspy.Predict(MangagerSignature)
@@ -30,10 +32,7 @@ class Interview:
             case _:
                 result = "인터뷰가 종료되었습니다."
         
-        return {
-            "result": result,
-            "state": state
-        }
+        return InterviewResponse(result=result, state=state)
     
     @staticmethod
     def skill_alpha(manager_acknowledgement: str) -> str:
