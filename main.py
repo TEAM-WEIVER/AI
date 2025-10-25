@@ -11,7 +11,10 @@ claude = dspy.LM("claude-3-haiku-20240307", api_key="YOUR_ANTHROPIC_API_KEY")
 gpt = dspy.LM("openai/gpt-4o-mini", api_key=os.getenv("OPENAI_API_KEY"))
 # Bedrock
 bedrock = dspy.LM(
+    # haiku 3.5
     model="bedrock/us.anthropic.claude-3-5-haiku-20241022-v1:0", 
+    # haiku 4.5
+    # model="bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
     region_name="us-east-1"
 )
 

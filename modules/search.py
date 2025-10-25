@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 import numpy as np
 from typing import Dict
@@ -21,11 +21,9 @@ class SoftMatch:
     def run(self) -> list[SkillFitResult]:
         skill_results = self.skill_fit()
         culture_results = self.culture_fit()
-
         culture_dict: Dict[int, CultureFitResult] = {
             c.company_id: c for c in culture_results
         }
-
         combined_results = []
         for s in skill_results:
             c = culture_dict.get(s.company_id)
@@ -41,6 +39,7 @@ class SoftMatch:
                     similarity=combined_similarity))
 
         top_results = sorted(combined_results, key=lambda x: x.similarity, reverse=True)[:SoftMatch.top_k]
+        print("Top Results:", top_results)
         return top_results    
     
     def skill_fit(self) -> list[SkillFitResult]:
@@ -80,7 +79,7 @@ class SoftMatch:
         col = self.db.execute(stmt).scalar_one_or_none()
         if col is None:
             return None
-        vector = np.array(col, dtype=float)
+        vector = np.array(col, dtype=np.float32).tolist()
 
         # 코사인 유사도 계산
         smtm2 = (
@@ -89,18 +88,20 @@ class SoftMatch:
                 CompanyCulturefitEmbedding.company_name,
                 (CompanyCulturefitEmbedding.embedding.cosine_distance(vector)).label("distance")
             )
-            .order_by("distance")
             .limit(10)
         )
         rows = self.db.execute(smtm2).all()
 
+        sorted_rows = sorted(rows, key=lambda x: x[2]) 
+
         results = []
 
-        for r in rows:
+        for r in sorted_rows:
             results.append(CultureFitResult(
                 company_id=r.company_id,
                 company_name=r.company_name,
                 similarity=1 - r.distance
             ))
+
         return results
 

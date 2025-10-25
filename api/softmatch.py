@@ -35,7 +35,10 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     db.add(db_embedding)
     db.commit()
     db.refresh(db_embedding)
-    return db_embedding
+    return {
+        "user_id": req.user_id,
+        "extracted_culturefit": result
+    }
 
 @router.post("/testEval")
 async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
@@ -49,25 +52,6 @@ async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
         insert_technical(db, req.user_id, req.user_name,embedding,req.technical_skills)
     return {"user_id": req.user_id, "score": result}
 
-data_example = {
-    "experiences": [
-        {
-            "company": "카카오",
-            "duration": "3년",
-            "role": "백엔드 개발자"
-        }
-    ],
-    "technical_skills": [
-        "Java",
-        "Spring",
-        "Docker",
-        "Kubernetes"
-    ],
-    "certifications": [
-        "정보처리기사",
-        "AWS 자격증"
-    ]
-}
 @router.post("/insert_embedding")
 def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
     
@@ -109,7 +93,10 @@ def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends
     db.add(db_embedding)
     db.commit()
     db.refresh(db_embedding)
-    return db_embedding
+    return {
+        "company_id": data.company_id,
+        "jd_id": data.jd_id
+    }
 
 @router.post("/match/test")
 def test_match(req:MatchRequest, db: Session = Depends(get_db)):

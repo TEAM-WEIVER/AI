@@ -19,11 +19,6 @@ class HardFilter:
         
     def check(self,jd_id: int) -> tuple[bool, str]:
 
-        # smtm = (
-        #     select(Company.requirements)
-        #     .where(Company.jd_id == jd_id)
-        # )
-        # JD = self.db.execute(smtm).scalar_one_or_none()
         JD="- 전산/컴퓨터, 전기전자, 산업공학, 기계, 통계(이공), 수학, 물리 등 관련 전공- 영어회화: OPIc IL 이상 또는 토익스피킹 110점 이상"
         if JD is None:
             return True, "자격조건 없음"
