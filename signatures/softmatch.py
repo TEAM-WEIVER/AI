@@ -15,3 +15,12 @@ class extractCultureSignature(dspy.Signature):
   question:str = dspy.InputField(desc="인터뷰 질문 (한국어)")
   answer:str = dspy.InputField(desc="지원자의 응답 텍스트 (한국어)")
   values: ExtractionCultureResult = dspy.OutputField(desc="가치 차원별 점수 (0~1 사이의 실수)")
+
+class extractSkillSignature(dspy.Signature):
+  """
+  지원자의 응답에서 지원자가 사용한 기술 스택들을 추출합니다.
+  추출한 기술 스택들을 바탕으로 후에 기술면접을 진행할 예정입니다.
+  """
+  question:str = dspy.InputField(desc="인터뷰 질문 (한국어)")
+  answer:str = dspy.InputField(desc="지원자의 응답 텍스트 (한국어)")
+  skill:list[str] = dspy.OutputField(desc="인터뷰에서 지원자가 사용한 기술 스택들")

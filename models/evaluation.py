@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Literal
+from typing import Optional, Dict, Literal, List
+from enum import Enum
 
 class EvalRequest(BaseModel):
     question: str
@@ -57,3 +58,18 @@ class ITEvalResult(BaseModel):
     실무적용력: Eval = Field(..., description=SCORING_GUITDE["실무 적용력 (Practical Use)"])
     문제해결력: Eval = Field(..., description=SCORING_GUITDE["문제 해결력 (Problem Solving)"])
     확장성및최적화: Eval = Field(..., description=SCORING_GUITDE["확장성 & 최적화 (Scalability & Optimization)"])
+
+class CriteriaOptions(str, Enum):
+    A = "consistency"
+    B = "logic"
+    C = "adaptability"
+    D = "technical"
+    E = "problem_solving"
+    F = "collaboration"
+    G = "learning"
+
+class EvaluationTask(BaseModel):
+    session_id: int
+    question: str
+    answer: str
+    criteria: List[CriteriaOptions]

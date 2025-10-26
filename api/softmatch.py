@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, BackgroundTasks
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -12,7 +12,7 @@ from modules.embedding import Embedding
 from modules.search import SoftMatch
 from modules.hardfilter import HardFilter
 from modules.interview import Interview
-from services.softmatch import make_RV, insert_technical
+from services.softmatch import *
 from database import get_db
 router = APIRouter()
 
@@ -111,6 +111,18 @@ def test_match(req:MatchRequest, db: Session = Depends(get_db)):
 
 @router.post("/interview", response_model=InterviewResponse)
 def interview(req:InterviewRequest):
-    IM = Interview(job=req.job, essays=req.essays, role=req.role)
+    IM = Interview(job=req.job, essays=req.essays, role=req.role, name=req.user_name)
     response = IM.manager(req.interview_history, req.state)
     return response
+
+@router.post("/api/question")
+async def next_question(req: InterviewRequest, background_tasks: BackgroundTasks):
+
+    session_id = req.session_id
+    IM = Interview(session_id=req.session_id, job=req.job, essays=req.essays, role=req.role)
+    result = IM.manager(req.interview_history, req.state)
+
+    # 비동기 답변 평가
+    background_tasks.add_task(run_evaluation, result.evaluation_task)
+    
+    return {"session_id": session_id, "question": result.final_question, "state": result.state}

@@ -2,6 +2,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 
 from models.extract import ExtractionResult
+from models.evaluation import CriteriaOptions
 
 
 class UserEmbeddingCreate(BaseModel):
@@ -53,6 +54,7 @@ class TestTechEvalRequest(BaseModel):
 class InterviewRequest(BaseModel):
     user_id: int
     user_name: str
+    session_id: int
     state: int
     job: str
     essays: Optional[str] = None
@@ -62,3 +64,4 @@ class InterviewRequest(BaseModel):
 class InterviewResponse(BaseModel):
     result: str
     state: int
+    evaluation_task: List[CriteriaOptions]
