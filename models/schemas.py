@@ -55,7 +55,7 @@ class TestTechEvalRequest(BaseModel):
 class InterviewRequest(BaseModel):
     user_id: int
     user_name: str
-    session_id: int
+    session_id: Optional[int] = None
     state: int
     job: str
     essays: Optional[str] = None
@@ -63,6 +63,6 @@ class InterviewRequest(BaseModel):
     interview_history: Optional[List[str]] = []
 
 class InterviewResponse(BaseModel):
+    session_id: int
     result: str
     state: int
-    evaluation_task: EvaluationTask

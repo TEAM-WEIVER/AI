@@ -73,3 +73,4 @@ class EvaluationTask(BaseModel):
     question: str
     answer: str
     criteria: List[CriteriaOptions]
+    role: str

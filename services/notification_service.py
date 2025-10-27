@@ -14,7 +14,7 @@ class NotificationService:
         """
         url = "http://spring-server/interview/complete"
         payload = {"session_id": session_id, "state": 500}
-        
+        print(payload)
         try:
             # 2. 내장된 클라이언트를 사용
             response = await self.http_client.post(url, json=payload, timeout=5)

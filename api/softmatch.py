@@ -44,8 +44,7 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
 @router.post("/testEval")
 async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
     # 1. 기술 평가
-    skill = ",".join(req.technical_skills)
-    result = EvalModule.testTechnical(req.role, req.question, skill, req.answer)
+    result = EvalModule.testTechnical(req.role, req.question, req.answer)
     print(result)
     # 2. 평가 결과 임베딩
     if(result >= 2):
@@ -118,15 +117,24 @@ async def interview(
     eval_service: EvalModule = Depends(get_eval_service),
     notification_service: NotificationService = Depends(get_notification_service)
 ):
-    IM = Interview(job=req.job, essays=req.essays, role=req.role, name=req.user_name)
-    response = IM.manager(req.interview_history, req.state)
-
-    background_tasks.add_task(
-            run_evaluation, 
-            response.evaluation_task,
-            eval_service,
-            notification_service,
-            session_id,
-            db
-        )
+    IM = Interview(
+        db=db,
+        session_id= req.session_id, 
+        job=req.job,
+        essays=req.essays,
+        role=req.role, 
+        name=req.user_name, 
+        user_id=req.user_id
+    )
+    response, evaluation_task = IM.manager(req.interview_history, req.state)
+    if evaluation_task:
+        background_tasks.add_task(
+                run_evaluation, 
+                evaluation_task,
+                eval_service,
+                notification_service,
+                req.session_id,
+                response.state,
+                db
+            )
     return response

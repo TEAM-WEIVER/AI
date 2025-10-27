@@ -10,3 +10,4 @@ dspy-ai
 boto3
 litellm
 numpy
+asyncio

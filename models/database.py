@@ -1,7 +1,8 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, func
+from sqlalchemy import Column, Integer, String, Text, DateTime, func, ForeignKey
 from database import Base
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
 
 class UserEmbedding(Base):
     __tablename__ = "user_embeddings"
@@ -42,11 +43,23 @@ class CompanyCulturefitEmbedding(Base):
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(10), nullable=False)
 
-class Interview(Base):
+class InterviewSession(Base):
+    __tablename__ = "interview_sessions"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    interviews = relationship("InterviewRecord", back_populates="session")
+
+class InterviewRecord(Base):
     __tablename__ = "interviews"
 
-    session_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    session_id = Column(Integer, ForeignKey("interview_sessions.id"), index=True, nullable=False)
     question = Column(Text, nullable=False)
     answer = Column(Text, nullable=False)
     analysis = Column(JSONB)    
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    session = relationship("InterviewSession", back_populates="interviews")

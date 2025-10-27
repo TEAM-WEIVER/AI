@@ -26,11 +26,10 @@ class EvalModule:
         )
         return evaluation_output
     
-    async def testTechnical(self, role:str, question:str, skill:str, answer: str) -> float:
+    async def testTechnical(self, role:str, question:str, answer: str) -> Dict[str, CategoryResult]:
         response = await asyncio.to_thread(
             self.tech_evaluator,
             role=role,
-            skill=skill,
             question=question,
             answer=answer
         )
@@ -44,6 +43,7 @@ class EvalModule:
         ]
 
         final_score = sum(scores) / len(scores)
+        combined_rationale = " | ".join(rationales)
 
         mlflow.set_experiment("interview_eval_baseline")
         run_name = f"testUser123_TechnicalEval_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -51,11 +51,11 @@ class EvalModule:
         with mlflow.start_run(run_name=run_name):
             mlflow.log_params({"user_id": "testUser123", "category": "technical"})
             mlflow.log_params({"original": answer})
-            mlflow.log_param("rationales", " | ".join(rationales))
+            mlflow.log_param("rationale", combined_rationale)
 
             mlflow.log_metric("score", final_score)
 
-        return final_score
+        return {"technical": CategoryResult(score=final_score,rationale= combined_rationale)}
 
 class DynamicEvalModule(dspy.Module):
     def __init__(self):

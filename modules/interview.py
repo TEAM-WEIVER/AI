@@ -1,34 +1,46 @@
 import dspy
+from sqlalchemy.orm import Session
 
 from signatures.interview import SkillAlphaSignature, TechInterviewSignature, TeamConflictSignature
 from models.schemas import InterviewResponse
-from models.evaluation import EvaluationTask
+from models.evaluation import EvaluationTask, CriteriaOptions
+from models.database import InterviewSession
 from modules.extract import InterviewExtractionModule
 
 class Interview:
-    job: str
-    essays: str
-    role: str
-    name: str
-    session_id: int
 
-    def __init__(self,session_id: int, job: str, essays: str, role: str, name: str):
+    def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int):
+        self.db = db
         self.job = job
         self.essays = essays
         self.role = role
         self.name = name
         self.session_id = session_id
+        self.user_id = user_id
+    
+    def _create_new_session(self) -> int:
+        new_session = InterviewSession(user_id=self.user_id)
+        self.db.add(new_session)
+        self.db.commit()
+        self.db.refresh(new_session)
+        self.session_id = new_session.id
+        return self.session_id
 
-    def manager(self,interview_history: list[str],state: int) -> InterviewResponse:
-        eval_question = interview_history[-1]
-        eval_answer = interview_history[-1]
-        history_text = "\n".join(interview_history)
+    def manager(self,interview_history: list[str],state: int) -> (InterviewResponse,EvaluationTask):
+        if state != 0:
+            eval_question = interview_history[-1]
+            eval_answer = interview_history[-1]
+            history_text = "\n".join(interview_history)
 
         match state:
             case 0:
+                if self.session_id is None:
+                        self.session_id = self._create_new_session()
                 opening = f"{self.name}님 안녕하세요 면접을 시작하겠습니다."
                 question = self.skill_alpha(manager_acknowledgement=opening)
                 final_question = opening + question
+                evaluation_task = None
+                next_state=1
             case 1:
                 final_question = self.tech_interview(interview_history=history_text)
                 skill_list = InterviewExtractionModule.skill(eval_question,eval_answer)
@@ -36,20 +48,45 @@ class Interview:
                     session_id=self.session_id,
                     question=eval_question,
                     answer=eval_answer,
-                    criteria=[B,E,F]
+                    criteria=[
+                        CriteriaOptions.B, 
+                        CriteriaOptions.E, 
+                        CriteriaOptions.F
+                    ],
+                    role=self.role
                 )
+                next_state=2
             case 2:
                 final_question = self.team_conflict(interview_history=history_text)
                 evaluation_task = EvaluationTask(
                     session_id=self.session_id,
                     question=eval_question,
                     answer=eval_answer,
-                    criteria=[D]
+                    criteria=[CriteriaOptions.D],
+                    role=self.role
                 )
+                next_state=3
             case 3:
                 final_question = "인터뷰가 종료되었습니다."
-        state+=1
-        return InterviewResponse(result=final_question, state=state, evaluation_task=evaluation_task)
+                evaluation_task = EvaluationTask(
+                    session_id=self.session_id,
+                    question=eval_question,
+                    answer=eval_answer,
+                    criteria=[
+                        CriteriaOptions.C,
+                        CriteriaOptions.E,
+                        CriteriaOptions.F
+                    ],
+                    role=self.role
+                )
+                next_state=999
+            
+            case 999:
+                final_question = None
+                evaluation_task = None
+        
+        response = InterviewResponse(result=final_question, state=next_state, session_id=self.session_id)
+        return response, evaluation_task
     
     def skill_alpha(self, manager_acknowledgement: str) -> str:
         skill_alpha_evaluator = dspy.Predict(SkillAlphaSignature)

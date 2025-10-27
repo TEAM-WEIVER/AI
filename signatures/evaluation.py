@@ -105,13 +105,11 @@ class AdaptabilityEvalSignature(dspy.Signature):
 
 class TechnicalEvalSignature(dspy.Signature):
     """
-    기술 면접관의 시각에서 지원자의 답변을 기반으로 특정 스킬의 숙련도를 평가합니다.
+    기술 면접관의 시각에서 지원자의 답변을 보고 지원자가 사용한 스킬의 숙련도를 평가합니다.
     각 항목별 점수와 이유를 제시하세요
     """
 
     role: str = dspy.InputField(desc="지원자의 직무")
-    skill: str = dspy.InputField(desc="평가 받을 지원자의 기술 스택 명")
-
     question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
@@ -140,6 +138,7 @@ class CollaborationEvalSignature(dspy.Signature):
     - 평가 기준: {collaboration}
     """.format(collaboration=RUBRIC["collaboration"])
 
+    question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
     score: Literal[1,2,3,4] = dspy.OutputField(desc="협업 역량 카테고리 점수 (1~4 중 선택)")
@@ -153,7 +152,8 @@ class LearningEvalSignature(dspy.Signature):
     - 최종 출력은 JSON 호환 구조
     - 평가 기준: {learning}
     """.format(learning=RUBRIC["learning"])
-
+    
+    question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
     score: Literal[1,2,3,4] = dspy.OutputField(desc="학습 역량 카테고리 점수 (1~4 중 선택)")
