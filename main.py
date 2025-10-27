@@ -3,7 +3,9 @@ import os
 from fastapi import FastAPI
 import boto3
 
-from api.softmatch import router as softmatch_router 
+from api.softmatch import router as softmatch_router
+from modules.evaluation import EvalModule
+from services.notification_service import NotificationService
 
 # Anthropic
 claude = dspy.LM("claude-3-haiku-20240307", api_key="YOUR_ANTHROPIC_API_KEY")

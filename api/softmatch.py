@@ -14,6 +14,7 @@ from modules.hardfilter import HardFilter
 from modules.interview import Interview
 from services.softmatch import *
 from database import get_db
+from dependency import get_eval_service, get_notification_service
 router = APIRouter()
 
 @router.post("/extract_resume", response_model=ExtractionResult)
@@ -110,19 +111,22 @@ def test_match(req:MatchRequest, db: Session = Depends(get_db)):
     return final_results
 
 @router.post("/interview", response_model=InterviewResponse)
-def interview(req:InterviewRequest):
+async def interview(
+    req:InterviewRequest, 
+    background_tasks: BackgroundTasks, 
+    db: Session = Depends(get_db),
+    eval_service: EvalModule = Depends(get_eval_service),
+    notification_service: NotificationService = Depends(get_notification_service)
+):
     IM = Interview(job=req.job, essays=req.essays, role=req.role, name=req.user_name)
     response = IM.manager(req.interview_history, req.state)
+
+    background_tasks.add_task(
+            run_evaluation, 
+            response.evaluation_task,
+            eval_service,
+            notification_service,
+            session_id,
+            db
+        )
     return response
-
-@router.post("/api/question")
-async def next_question(req: InterviewRequest, background_tasks: BackgroundTasks):
-
-    session_id = req.session_id
-    IM = Interview(session_id=req.session_id, job=req.job, essays=req.essays, role=req.role)
-    result = IM.manager(req.interview_history, req.state)
-
-    # 비동기 답변 평가
-    background_tasks.add_task(run_evaluation, result.evaluation_task)
-    
-    return {"session_id": session_id, "question": result.final_question, "state": result.state}

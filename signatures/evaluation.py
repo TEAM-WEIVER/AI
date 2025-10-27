@@ -70,11 +70,8 @@ class ConsistencyEvalSignature(dspy.Signature):
     question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    consistency: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="일관성 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="일관성 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")
 
 class LogicEvalSignature(dspy.Signature):
     """
@@ -88,11 +85,8 @@ class LogicEvalSignature(dspy.Signature):
     question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    logic: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="논리성 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="논리성 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")
 
 class AdaptabilityEvalSignature(dspy.Signature):
     """
@@ -106,11 +100,8 @@ class AdaptabilityEvalSignature(dspy.Signature):
     question: str = dspy.InputField(desc="면접 질문")
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    adaptability: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="적응력 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="적응력 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")
 
 class TechnicalEvalSignature(dspy.Signature):
     """
@@ -137,11 +128,8 @@ class ProblemSolvingEvalSignature(dspy.Signature):
 
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    problem_solving: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="문제 해결 역량 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="문제 해결 역량 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")
 
 class CollaborationEvalSignature(dspy.Signature):
     """
@@ -154,11 +142,8 @@ class CollaborationEvalSignature(dspy.Signature):
 
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    collaboration: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="협업 역량 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="협업 역량 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")
 
 class LearningEvalSignature(dspy.Signature):
     """
@@ -171,8 +156,5 @@ class LearningEvalSignature(dspy.Signature):
 
     answer: str = dspy.InputField(desc="지원자의 답변")
 
-    learning: list[Literal[1,2,3,4],str] = dspy.OutputField(
-        desc="학습 역량 카테고리 점수 (1~4 중 선택) 및 근거. "
-             "지원자의 답변에서 인용 가능한 단서를 포함하여, "
-             "점수와 연결된 이유를 구체적으로 설명할 것."
-    )
+    score: Literal[1,2,3,4] = dspy.OutputField(desc="학습 역량 카테고리 점수 (1~4 중 선택)")
+    rationale = dspy.OutputField(desc="지원자의 답변에서 인용 가능한 단서를 포함하여, 점수와 연결된 이유를 구체적으로 설명할 것.")

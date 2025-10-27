@@ -6,30 +6,34 @@ import json
 import dspy
 import mlflow
 from datetime import datetime
+import asyncio
 
-from signatures.evaluation import ConsistencyEvalSignature, TechnicalEvalSignature
+from signatures.evaluation import *
 from models.evaluation import EvalRequest, EvalResponse, CategoryResult
 
 class EvalModule:
 
-    @staticmethod
-    def forward(question: str, answer: str) -> Dict[str, Any]:
-        evaluator = dspy.ChainOfThought(ConsistencyEvalSignature)
+    def __init__(self):
+        self.dynamic_evaluator = DynamicEvalModule()
+        self.tech_evaluator = dspy.ChainOfThought(TechnicalEvalSignature)
 
-        response = evaluator(question=question, answer=answer)
-        parsed = EvalResponse(
-            scores={
-                k: CategoryResult(score=response.scores[k], rationale=response.rationales[k])
-                for k in response.scores.keys()
-            },
-            overall_comment=response.overall_comment,
+    async def forward(self, question: str, answer: str, criteria: list[str]) -> Dict[str, CategoryResult]:
+        evaluation_output = await asyncio.to_thread(
+            self.dynamic_evaluator.forward,
+            question=question,
+            answer=answer, 
+            criteria=criteria
         )
-        return parsed
+        return evaluation_output
     
-    @staticmethod
-    def testTechnical(role:str, question:str, skill:str, answer: str) -> float:
-        evaluator = dspy.Predict(TechnicalEvalSignature)
-        response = evaluator(role=role,skill=skill,question=question,answer=answer)
+    async def testTechnical(self, role:str, question:str, skill:str, answer: str) -> float:
+        response = await asyncio.to_thread(
+            self.tech_evaluator,
+            role=role,
+            skill=skill,
+            question=question,
+            answer=answer
+        )
         scores = [
             getattr(response.technical, field).score
             for field in response.technical.model_fields
@@ -52,3 +56,48 @@ class EvalModule:
             mlflow.log_metric("score", final_score)
 
         return final_score
+
+class DynamicEvalModule(dspy.Module):
+    def __init__(self):
+        super().__init__()
+        
+        self.eval_modules = {
+            "consistency": dspy.ChainOfThought(ConsistencyEvalSignature),
+            "logic": dspy.ChainOfThought(LogicEvalSignature),
+            "adaptability": dspy.ChainOfThought(AdaptabilityEvalSignature),
+            "problem_solving": dspy.ChainOfThought(ProblemSolvingEvalSignature),
+            "collaboration": dspy.ChainOfThought(CollaborationEvalSignature),
+            "learning": dspy.ChainOfThought(LearningEvalSignature)
+        }
+
+    def forward(self, question: str, answer: str, criteria: list[str]) -> Dict[str, CategoryResult]:
+        """
+        요청된 criteria 리스트에 대해서만 동적으로 평가를 수행합니다.
+        """
+        
+        # 결과를 저장할 딕셔너리
+        results: Dict[str, CategoryResult] = {}
+        
+        # 입력받은 criteria 리스트를 순회
+        for criterion in criteria:
+            
+            # 1. 맵(dict)에서 해당 criterion 문자열에 매핑된 평가 모듈을 찾습니다.
+            eval_module = self.eval_modules.get(criterion)
+            
+            if eval_module:
+                # 2. 모듈이 존재하면 실행 (LLM 호출 발생)
+                response = eval_module(question=question, answer=answer)
+                
+                # 3. CategoryResult 객체로 결과를 저장
+                results[criterion] = CategoryResult(
+                    score=response.score,
+                    rationale=response.rationale
+                )
+            else:
+                # 4. (예외 처리)
+                print(f"Warning: No evaluator registered for criterion '{criterion}'. Skipping.")
+                results[criterion] = CategoryResult(
+                    score=None,
+                    rationale=f"Evaluator '{criterion}' not found."
+                )
+        return results
