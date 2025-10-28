@@ -4,6 +4,7 @@ from fastapi import FastAPI
 import boto3
 
 from api.softmatch import router as softmatch_router
+from api.debug import router as debug_router
 from modules.evaluation import EvalModule
 from services.notification_service import NotificationService
 
@@ -24,3 +25,4 @@ dspy.configure(lm=bedrock)
 
 app = FastAPI()
 app.include_router(softmatch_router)
+app.include_router(debug_router)

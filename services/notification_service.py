@@ -8,12 +8,12 @@ class NotificationService:
         # 1. HTTP 클라이언트를 내장
         self.http_client = httpx.AsyncClient()
 
-    async def send_spring_callback(self, session_id: str):
+    async def send_spring_callback(self, session_id: int, user_id: int):
         """
         스프링 서버로 비동기 콜백을 전송합니다.
         """
-        url = "http://spring-server/interview/complete"
-        payload = {"session_id": session_id, "state": 500}
+        url = "https://www.piuda.site/swagger-ui/index.html#/"
+        payload = {"session_id": session_id, "user_id": user_id ,"state": 500}
         print(payload)
         try:
             # 2. 내장된 클라이언트를 사용

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, BackgroundTasks
+from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -17,14 +17,14 @@ from database import get_db
 from dependency import get_eval_service, get_notification_service
 router = APIRouter()
 
-@router.post(
-    "/extract_resume",
+@router.post("/extract_resume",
     response_model=ResumeResponse, 
     summary="이력서 정보 추출",
     description="""
     사용자가 이력서 원본 텍스트를 전송하면,
     AI 모델을 통해 주요 정보를 분석하고 구조화된 JSON으로 반환합니다.
     """,
+    tags=["이력서 분석"]
 )
 def extract_resume(req: ResumeRequest, db: Session = Depends(get_db)):
     result = ResumeExtractionModule.forward(req.resume)
@@ -32,7 +32,18 @@ def extract_resume(req: ResumeRequest, db: Session = Depends(get_db)):
     response = ResumeResponse(user_id=req.user_id,user_name=req.user_name,result=result)
     return response
 
-@router.post("/extract_interview/culturefit")
+@router.post(
+    "/extract_culturefit_essay",
+    response_model=CultureFitResponse,
+    summary="자소서 기반 컬처핏 추출 및 저장",
+    description="""
+    사용자의 자소서 문항(질문+답변)을 받아 컬처핏을 분석합니다.
+    \n- Schwartz 가치관 기반으로 분석 결과를 임베딩합니다.
+    \n- 분석 결과와 임베딩 벡터를 DB에 저장합니다.
+    \n- 사용자 ID, 이름, 분석 결과를 반환합니다.
+    """,
+    tags=["컬처핏 분석"]
+)
 def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_db)):
     result = InterviewExtractionModule.culture(question=req.question, answer=req.answer)
 
@@ -48,78 +59,53 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     db.refresh(db_embedding)
     return {
         "user_id": req.user_id,
+        "user_name": req.user_name,
         "extracted_culturefit": result
     }
 
-@router.post("/testEval")
-async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db), eval_service: EvalModule = Depends(get_eval_service)):
-    # 1. 기술 평가
-    result = await eval_service.testTechnical(role=req.role, question=req.question, answer=req.answer)
-
-    if(result["technical"].score >= 2):
-        embedding = Embedding.user_tech_embedding(result["skill_stack"])
-        insert_technical(db, req.user_id, req.user_name, embedding, result["skill_stack"])
-
-    return result["technical"]
-
-@router.post("/insert_embedding")
-def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
-    
-    embeddings, categories, texts = Embedding.resume_embedding(data.original_data)
-    embeddings_list = []
-    for emb, cat, text in zip(embeddings, categories, texts):
-        db_embedding = UserEmbedding(
-            user_id=data.user_id,
-            user_name=data.user_name,
-            original_text=text,
-            embedding=emb.tolist(),
-            category=cat
-        )
-        embeddings_list.append(db_embedding)
-
-    db.add_all(embeddings_list)
-    db.commit()
-    db.refresh(db_embedding)
-    return {
-        "user_id": data.user_id,
-        "num_embeddings": len(embeddings_list)
-    }
-
-@router.post("/insert_company_embedding")
-def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends(get_db)):
-    
-    embedding = Embedding.JD_embedding(data.job_description,data.requirements,data.preferential_treatment)
-    original_text = f"직업 설명:{data.job_description}, 자격요건:{data.requirements}, 우대사항:{data.preferential_treatment}"
-    
-    db_embedding = CompanyEmbedding(
-        company_id=data.company_id,
-        company_name=data.company_name,
-        jd_id=data.jd_id,
-        title=data.title,
-        original_text=original_text,
-        embedding=embedding.tolist()
-    )
-
-    db.add(db_embedding)
-    db.commit()
-    db.refresh(db_embedding)
-    return {
-        "company_id": data.company_id,
-        "jd_id": data.jd_id
-    }
-
-@router.post("/match/test")
+@router.post("/match",
+    summary="AI 면접 후 최종 직무 매칭",
+    description="""
+    면접이 종료된 사용자의 데이터를 기반으로 최종 직무 매칭을 실행합니다.
+    1. Soft Match로 1차 필터링(유사도 기반)을 수행합니다.
+    2. Hard Filter(학력, 경력, 자격증)로 2차 필터링을 수행합니다.
+    3. 최종 매칭된 직무 리스트를 반환합니다.
+    """,
+    responses={
+        200: {
+            "description": "매칭 성공",
+            "model": List[MatchResponse]
+        },
+        404: {
+            "description": "매칭 에러",
+            "model": MatchErrorResponse
+        }
+    },
+    tags=["A.I. 매칭"]
+)
 def test_match(req:MatchRequest, db: Session = Depends(get_db)):
     RV = make_RV(db, req.user_id)
     if RV is None:
-        return {"message": "No embeddings found for the given user_id."}
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No embeddings found for the given user_id."
+        )
     SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
     results = SM.run()
     HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
     final_results = HF.run()
     return final_results
 
-@router.post("/interview", response_model=InterviewResponse)
+@router.post("/interview", 
+    response_model=InterviewResponse,
+    summary="AI 면접 실시간 응답 처리",
+    description="""
+    사용자의 면접 답변을 받고, 다음 면접 질문을 생성합니다.
+    \n- `state` 값에 따라 면접의 시작, 진행, 종료 상태를 관리합니다.
+    \n백그라운드 태스크로 면접 답변 분석합니다.
+    """,
+    tags=["A.I. 면접 진행"]
+)
 async def interview(
     req:InterviewRequest, 
     background_tasks: BackgroundTasks, 

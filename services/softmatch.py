@@ -110,7 +110,7 @@ async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval
         
         # 3. 마지막 질문시 콜백
         if state == 999:
-            await notification_service.send_spring_callback(task.session_id)
+            await notification_service.send_spring_callback(task.session_id,user_id)
     except Exception as e:
         print(f"[{session_id}] ERROR in background task: {e}")
         db.rollback()

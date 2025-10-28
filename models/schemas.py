@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from typing import List, Optional
 
-from models.extract import ExtractionResult
+from models.extract import ExtractionResult, ExtractionCultureResult
 from models.evaluation import EvaluationTask
 
 
@@ -14,6 +14,22 @@ class ResumeResponse(BaseModel):
     user_id: int
     user_name: str
     result: ExtractionResult
+
+class CultureFitResponse(BaseModel):
+    user_id: int
+    user_name: str
+    extracted_culturefit: ExtractionCultureResult
+
+class MatchResponse(BaseModel):
+    company_id: int
+    company_name: str
+    jd_id: int
+    title: str
+    similarity: float
+    reason: str
+
+class MatchErrorResponse(BaseModel):
+    detail: str
 
 class UserEmbeddingCreate(BaseModel):
     user_id: int
