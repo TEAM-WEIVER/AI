@@ -7,7 +7,7 @@ class EvalRequest(BaseModel):
     answer: str
     
 class CategoryResult(BaseModel):
-    score: int
+    score: float
     rationale: str
 
 class EvalResponse(BaseModel):
@@ -54,10 +54,12 @@ class Eval(BaseModel):
     rationale: str = Field(..., description="점수에 대한 근거")
 
 class ITEvalResult(BaseModel):
-    개념이해도: Eval = Field(..., description=SCORING_GUITDE["개념 이해도 (Concept)"])
-    실무적용력: Eval = Field(..., description=SCORING_GUITDE["실무 적용력 (Practical Use)"])
-    문제해결력: Eval = Field(..., description=SCORING_GUITDE["문제 해결력 (Problem Solving)"])
-    확장성및최적화: Eval = Field(..., description=SCORING_GUITDE["확장성 & 최적화 (Scalability & Optimization)"])
+    skill_stack: list[str] = Field(..., description="지원자의 답변에서 언급되거나 사용된 주요 기술 스택 리스트")
+
+    concept: Eval = Field(..., description=SCORING_GUITDE["개념 이해도 (Concept)"])
+    practical_use: Eval = Field(..., description=SCORING_GUITDE["실무 적용력 (Practical Use)"])
+    problem_solving: Eval = Field(..., description=SCORING_GUITDE["문제 해결력 (Problem Solving)"])
+    scalability_optimization: Eval = Field(..., description=SCORING_GUITDE["확장성 & 최적화 (Scalability & Optimization)"])
 
 class CriteriaOptions(str, Enum):
     A = "consistency"

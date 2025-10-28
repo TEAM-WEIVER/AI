@@ -26,23 +26,25 @@ class EvalModule:
         )
         return evaluation_output
     
-    async def testTechnical(self, role:str, question:str, answer: str) -> Dict[str, CategoryResult]:
+    async def testTechnical(self, role:str, question:str, answer: str) -> Dict:
         response = await asyncio.to_thread(
             self.tech_evaluator,
             role=role,
             question=question,
             answer=answer
         )
-        scores = [
-            getattr(response.technical, field).score
-            for field in response.technical.model_fields
+        eval_result = response.technical
+        skill_stack = eval_result.skill_stack
+        eval_field_names = [
+            "concept", 
+            "practical_use", 
+            "problem_solving", 
+            "scalability_optimization"
         ]
-        rationales = [
-            getattr(response.technical, field).rationale
-            for field in response.technical.model_fields
-        ]
+        scores = [getattr(eval_result, field).score for field in eval_field_names]
+        rationales = [getattr(eval_result, field).rationale for field in eval_field_names]
 
-        final_score = sum(scores) / len(scores)
+        final_score = sum(scores) / len(scores) if scores else 0.0
         combined_rationale = " | ".join(rationales)
 
         mlflow.set_experiment("interview_eval_baseline")
@@ -55,7 +57,10 @@ class EvalModule:
 
             mlflow.log_metric("score", final_score)
 
-        return {"technical": CategoryResult(score=final_score,rationale= combined_rationale)}
+        return {
+            "skill_stack": skill_stack,
+            "technical": CategoryResult(score=final_score,rationale= combined_rationale)
+        }
 
 class DynamicEvalModule(dspy.Module):
     def __init__(self):

@@ -42,15 +42,15 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     }
 
 @router.post("/testEval")
-async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db)):
+async def testEVal(req: TestTechEvalRequest, db: Session = Depends(get_db), eval_service: EvalModule = Depends(get_eval_service)):
     # 1. 기술 평가
-    result = EvalModule.testTechnical(req.role, req.question, req.answer)
-    print(result)
-    # 2. 평가 결과 임베딩
-    if(result >= 2):
-        embedding = Embedding.user_tech_embedding(req.technical_skills)
-        insert_technical(db, req.user_id, req.user_name,embedding,req.technical_skills)
-    return {"user_id": req.user_id, "score": result}
+    result = await eval_service.testTechnical(role=req.role, question=req.question, answer=req.answer)
+
+    if(result["technical"].score >= 2):
+        embedding = Embedding.user_tech_embedding(result["skill_stack"])
+        insert_technical(db, req.user_id, req.user_name, embedding, result["skill_stack"])
+
+    return result["technical"]
 
 @router.post("/insert_embedding")
 def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
@@ -131,6 +131,8 @@ async def interview(
         background_tasks.add_task(
                 run_evaluation, 
                 evaluation_task,
+                req.user_id,
+                req.user_name,
                 eval_service,
                 notification_service,
                 req.session_id,

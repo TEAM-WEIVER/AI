@@ -55,7 +55,7 @@ def insert_technical(db: Session, user_id: int,user_name: str,embeddings, techni
     db.refresh(db_embedding)
     return db_embedding
 
-async def run_evaluation(task: EvaluationTask, eval_service: EvalModule, notification_service: NotificationService, session_id: str, state: int, db: Session):
+async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval_service: EvalModule, notification_service: NotificationService, session_id: str, state: int, db: Session):
     eval_result: Dict[str, CategoryResult] = {}
     standard_criteria_enums = []
     technical_criterion_found = False
@@ -78,12 +78,17 @@ async def run_evaluation(task: EvaluationTask, eval_service: EvalModule, notific
             eval_result.update(standard_results)
 
         if technical_criterion_found:
-            technical_result = await eval_service.testTechnical(
+            result = await eval_service.testTechnical(
                 task.role,
                 task.question,
                 task.answer
             )
-            eval_result.update(technical_result)
+
+            # 기술 스택 임베딩
+            if(result["technical"].score >= 2):
+                embedding = Embedding.user_tech_embedding(result["technical"])
+                insert_technical(db, user_id, user_name, embedding, result["skill_stack"])
+            eval_result.update(result["technical"])
 
         # 2-A. DB에 저장할 객체 생성
         db_interview_record = InterviewRecord(
