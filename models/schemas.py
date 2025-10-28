@@ -5,6 +5,15 @@ from models.extract import ExtractionResult
 from models.evaluation import EvaluationTask
 
 
+class ResumeRequest(BaseModel):
+    user_id: int
+    user_name: str
+    resume: str
+
+class ResumeResponse(BaseModel):
+    user_id: int
+    user_name: str
+    result: ExtractionResult
 
 class UserEmbeddingCreate(BaseModel):
     user_id: int

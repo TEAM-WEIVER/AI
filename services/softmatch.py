@@ -3,9 +3,11 @@ import numpy as np
 import json
 import asyncio
 
+from models.extract import ExtractionResult
 from models.database import UserEmbedding, InterviewRecord
 from models.evaluation import EvaluationTask, EvaluationTask
 from modules.evaluation import EvalModule
+from modules.embedding import Embedding
 from services.notification_service import NotificationService
 
 # 대표 벡터 생성
@@ -56,7 +58,7 @@ def insert_technical(db: Session, user_id: int,user_name: str,embeddings, techni
     return db_embedding
 
 async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval_service: EvalModule, notification_service: NotificationService, session_id: str, state: int, db: Session):
-    eval_result: Dict[str, CategoryResult] = {}
+    eval_result = {}
     standard_criteria_enums = []
     technical_criterion_found = False
 
@@ -112,3 +114,21 @@ async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval
     except Exception as e:
         print(f"[{session_id}] ERROR in background task: {e}")
         db.rollback()
+
+def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, db: Session):
+    embeddings, categories, texts = Embedding.resume_embedding(result)
+    embeddings_list = []
+    for emb, cat, text in zip(embeddings, categories, texts):
+        db_embedding = UserEmbedding(
+            user_id=user_id,
+            user_name=user_name,
+            original_text=text,
+            embedding=emb.tolist(),
+            category=cat
+        )
+        embeddings_list.append(db_embedding)
+
+    db.add_all(embeddings_list)
+    db.commit()
+    db.refresh(db_embedding)
+    return True

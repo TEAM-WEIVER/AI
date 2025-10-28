@@ -17,10 +17,20 @@ from database import get_db
 from dependency import get_eval_service, get_notification_service
 router = APIRouter()
 
-@router.post("/extract_resume", response_model=ExtractionResult)
-def extract_resume(resume_request: str = Body(..., embed=True)):
-    result = ResumeExtractionModule.forward(resume_request)
-    return result
+@router.post(
+    "/extract_resume",
+    response_model=ResumeResponse, 
+    summary="이력서 정보 추출",
+    description="""
+    사용자가 이력서 원본 텍스트를 전송하면,
+    AI 모델을 통해 주요 정보를 분석하고 구조화된 JSON으로 반환합니다.
+    """,
+)
+def extract_resume(req: ResumeRequest, db: Session = Depends(get_db)):
+    result = ResumeExtractionModule.forward(req.resume)
+    insert_user_resume(result,req.user_id,req.user_name,db)
+    response = ResumeResponse(user_id=req.user_id,user_name=req.user_name,result=result)
+    return response
 
 @router.post("/extract_interview/culturefit")
 def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_db)):
