@@ -12,8 +12,8 @@ class NotificationService:
         """
         스프링 서버로 비동기 콜백을 전송합니다.
         """
-        url = "https://www.piuda.site/swagger-ui/index.html#/"
-        payload = {"session_id": session_id, "user_id": user_id ,"state": 500}
+        url = "https://www.piuda.site/api/ai-webhook/analysis-complete"
+        payload = {"session_id": session_id, "user_id": user_id ,"state": 200}
         print(payload)
         try:
             # 2. 내장된 클라이언트를 사용

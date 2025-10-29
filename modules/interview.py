@@ -2,7 +2,7 @@ import dspy
 from sqlalchemy.orm import Session
 
 from signatures.interview import SkillAlphaSignature, TechInterviewSignature, TeamConflictSignature
-from models.schemas import InterviewResponse
+from models.schemas import InterviewResponse, InterviewHistoryEntry
 from models.evaluation import EvaluationTask, CriteriaOptions
 from models.database import InterviewSession
 from modules.extract import InterviewExtractionModule
@@ -26,11 +26,15 @@ class Interview:
         self.session_id = new_session.id
         return self.session_id
 
-    def manager(self,interview_history: list[str],state: int) -> (InterviewResponse,EvaluationTask):
+    def manager(self,interview_history: list[InterviewHistoryEntry],state: int) -> (InterviewResponse,EvaluationTask):
         if state != 0:
-            eval_question = interview_history[-1]
-            eval_answer = interview_history[-1]
-            history_text = "\n".join(interview_history)
+            eval_question = interview_history[-1].question
+            eval_answer = interview_history[-1].answer
+            history_str = []
+            for entry in interview_history:
+                history_str.append(f"Q: {entry.question}")
+                history_str.append(f"A: {entry.answer}")
+            history_str="\n".join(history_str)
 
         match state:
             case 0:
@@ -42,7 +46,7 @@ class Interview:
                 evaluation_task = None
                 next_state=1
             case 1:
-                final_question = self.tech_interview(interview_history=history_text)
+                final_question = self.tech_interview(interview_history=history_str)
                 skill_list = InterviewExtractionModule.skill(eval_question,eval_answer)
                 evaluation_task = EvaluationTask(
                     session_id=self.session_id,
@@ -57,12 +61,16 @@ class Interview:
                 )
                 next_state=2
             case 2:
-                final_question = self.team_conflict(interview_history=history_text)
+                final_question = self.team_conflict(interview_history=history_str)
                 evaluation_task = EvaluationTask(
                     session_id=self.session_id,
                     question=eval_question,
                     answer=eval_answer,
-                    criteria=[CriteriaOptions.D],
+                    criteria=[
+                        CriteriaOptions.A,
+                        CriteriaOptions.D,
+                        CriteriaOptions.G
+                    ],
                     role=self.role
                 )
                 next_state=3

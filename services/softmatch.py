@@ -3,16 +3,18 @@ import numpy as np
 import json
 import asyncio
 
+from models.schemas import MatchRequest,MatchResponse
 from models.extract import ExtractionResult
 from models.database import UserEmbedding, InterviewRecord
-from models.evaluation import EvaluationTask, EvaluationTask
+from models.evaluation import EvaluationTask
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
+from modules.search import SoftMatch
+from modules.hardfilter import HardFilter
 from services.notification_service import NotificationService
 
 # 대표 벡터 생성
 def make_RV(db: Session, user_id: int) -> np.ndarray:
-
     CATEGORY_WEIGHTS = {
         "experience": 0.4,
         "skill": 0.4,
@@ -36,11 +38,10 @@ def make_RV(db: Session, user_id: int) -> np.ndarray:
     norm = np.linalg.norm(representative_vector)
     if norm > 0:
         representative_vector = representative_vector / norm
-
+    print(representative_vector)
     return representative_vector
 
 def insert_technical(db: Session, user_id: int,user_name: str,embeddings, technical_skills: list[str]):
-
     embeddings_list = []
     for emb, text in zip(embeddings,technical_skills):
         db_embedding = UserEmbedding(
@@ -90,7 +91,7 @@ async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval
             if(result["technical"].score >= 2):
                 embedding = Embedding.user_tech_embedding(result["technical"])
                 insert_technical(db, user_id, user_name, embedding, result["skill_stack"])
-            eval_result.update(result["technical"])
+            eval_result['technical'] = result["technical"]
 
         # 2-A. DB에 저장할 객체 생성
         db_interview_record = InterviewRecord(
@@ -132,3 +133,15 @@ def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, d
     db.commit()
     db.refresh(db_embedding)
     return True
+
+def match(req:MatchRequest, db: Session)->MatchResponse:
+    RV = make_RV(db, req.user_id)
+
+    if RV is None:
+        return 404
+
+    SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
+    results = SM.run()
+    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
+    final_results = HF.run()
+    return final_results

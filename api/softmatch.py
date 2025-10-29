@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException
+import json
+from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
+from collections import defaultdict
 
 from models.extract import ExtractionResult
 from models.evaluation import EvalRequest, EvalResponse
@@ -9,8 +11,6 @@ from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbed
 from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
-from modules.search import SoftMatch
-from modules.hardfilter import HardFilter
 from modules.interview import Interview
 from services.softmatch import *
 from database import get_db
@@ -32,8 +32,7 @@ def extract_resume(req: ResumeRequest, db: Session = Depends(get_db)):
     response = ResumeResponse(user_id=req.user_id,user_name=req.user_name,result=result)
     return response
 
-@router.post(
-    "/extract_culturefit_essay",
+@router.post("/extract_culturefit_essay",
     response_model=CultureFitResponse,
     summary="자소서 기반 컬처핏 추출 및 저장",
     description="""
@@ -62,39 +61,6 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
         "user_name": req.user_name,
         "extracted_culturefit": result
     }
-
-@router.post("/match",
-    summary="AI 면접 후 최종 직무 매칭",
-    description="""
-    면접이 종료된 사용자의 데이터를 기반으로 최종 직무 매칭을 실행합니다.
-    1. Soft Match로 1차 필터링(유사도 기반)을 수행합니다.
-    2. Hard Filter(학력, 경력, 자격증)로 2차 필터링을 수행합니다.
-    3. 최종 매칭된 직무 리스트를 반환합니다.
-    """,
-    responses={
-        200: {
-            "description": "매칭 성공",
-            "model": List[MatchResponse]
-        },
-        404: {
-            "description": "매칭 에러",
-            "model": MatchErrorResponse
-        }
-    },
-    tags=["A.I. 매칭"]
-)
-def test_match(req:MatchRequest, db: Session = Depends(get_db)):
-    RV = make_RV(db, req.user_id)
-    if RV is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No embeddings found for the given user_id."
-        )
-    SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
-    results = SM.run()
-    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
-    final_results = HF.run()
-    return final_results
 
 @router.post("/interview", 
     response_model=InterviewResponse,
@@ -136,3 +102,56 @@ async def interview(
                 db
             )
     return response
+
+@router.post(
+    "/results/user/{session_id}",
+    response_model=FinalAnalysisResponse,
+    summary="최종 분석 및 매칭 결과 조회",
+    description="""
+    사용자의 ID와 인터뷰 세션 ID를 기반으로 AI가 분석한 모든 결과(이력서, 컬처핏, 면접)와
+    최종 추천 직무 목록을 DB에서 조회하여 반환합니다.
+    
+    이 API는 분석이 완료된 후 최종 유저 리포트 화면에서 호출됩니다.
+    """,
+    tags=["분석화면"]
+)
+def get_final_analysis_and_match_results(session_id: int,req: MatchRequest, db: Session = Depends(get_db)):
+    
+    query = db.query(InterviewRecord.analysis).filter(
+        InterviewRecord.session_id == session_id
+    )
+    total_scores = defaultdict(float)
+    category_counts = defaultdict(int) # 평균 계샨용
+    analysis_list = [row.analysis for row in query.all()]
+    for analysis_str in analysis_list:
+        if not analysis_str:
+            continue
+        try:
+            analysis_dict = json.loads(analysis_str)
+        except json.JSONDecodeError:
+            print(f"Warning: JSON 파싱 오류 발생. (데이터: {analysis_str})")
+            continue
+        for category_name, category_data in analysis_dict.items():
+            
+            if isinstance(category_data.get('score'), (int, float)):
+                total_scores[category_name] += category_data['score']
+                category_counts[category_name] += 1
+            else:
+                print(f"Warning: 'score' 누락 (category: {category_name})")
+    
+    average_scores = {}
+    for category_name in total_scores:
+        if category_counts[category_name] > 0:
+            average_scores[category_name] = total_scores[category_name] / category_counts[category_name]
+    
+    print(dict(average_scores))
+    matching_result = match(req,db)
+    if matching_result==404:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No embeddings found for the given user_id."
+        )
+    return {
+        "final_score": average_scores,
+        "match_response": matching_result
+    }

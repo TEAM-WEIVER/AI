@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Dict
 
 from models.extract import ExtractionResult, ExtractionCultureResult
 from models.evaluation import EvaluationTask
@@ -30,6 +30,10 @@ class MatchResponse(BaseModel):
 
 class MatchErrorResponse(BaseModel):
     detail: str
+
+class FinalAnalysisResponse(BaseModel):
+    final_score: Dict[str,float]
+    match_response: List[MatchResponse]
 
 class UserEmbeddingCreate(BaseModel):
     user_id: int
@@ -65,15 +69,19 @@ class ExtractRequest(BaseModel):
 
 class MatchRequest(BaseModel):
     user_id: int
-    education: str
-    experiences: str
-    certifications: str
+    education: Optional[str] = None
+    experiences: Optional[str] = None
+    certifications: Optional[str] = None
 
 class TestTechEvalRequest(BaseModel):
     user_id: int
     user_name: str
     technical_skills: List[str]
     role: str
+    question: str
+    answer: str
+
+class InterviewHistoryEntry(BaseModel):
     question: str
     answer: str
 
@@ -85,7 +93,7 @@ class InterviewRequest(BaseModel):
     job: str
     essays: Optional[str] = None
     role: str
-    interview_history: Optional[List[str]] = []
+    interview_history: Optional[List[InterviewHistoryEntry]] = []
 
 class InterviewResponse(BaseModel):
     session_id: int

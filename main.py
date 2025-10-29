@@ -1,7 +1,8 @@
 import dspy
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 import boto3
+import logging
 
 from api.softmatch import router as softmatch_router
 from api.debug import router as debug_router
@@ -26,3 +27,31 @@ dspy.configure(lm=bedrock)
 app = FastAPI()
 app.include_router(softmatch_router)
 app.include_router(debug_router)
+
+@app.middleware("http")
+async def log_raw_request_body(request: Request, call_next):
+    # POST 요청일 경우에만 body를 로깅
+    if request.method == "POST":
+        body = await request.body()
+        
+        # body를 로깅 (터미널에 출력)
+        # ⚠️ 주의: 실제 프로덕션에서는 민감한 정보가 로그에 남을 수 있으니 디버깅용으로만 사용하세요.
+        try:
+            logging.info(f"--- Raw Request Body ({request.url.path}) ---")
+            logging.info(body.decode())
+        except Exception:
+            logging.info(f"[Raw Body: Not decodable or empty]")
+        logging.info("------------------------------------------")
+
+        # FastAPI가 이 body를 다시 읽을 수 있도록 스트림을 재생성해줘야 함 (필수!)
+        async def receive():
+            return {"type": "http.request", "body": body}
+        
+        # 재생성된 body로 새로운 request 객체를 만들어 다음 단계로 전달
+        new_request = Request(request.scope, receive)
+        response = await call_next(new_request)
+        return response
+    
+    # POST가 아니면 그냥 통과
+    response = await call_next(request)
+    return response

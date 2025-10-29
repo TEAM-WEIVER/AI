@@ -1,10 +1,16 @@
-from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException
+from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from database import get_db
+from models.extract import ExtractionResult
+from models.evaluation import EvalRequest, EvalResponse
 from models.schemas import *
+from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding
+from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
+from modules.embedding import Embedding
+from modules.interview import Interview
 from dependency import get_eval_service, get_notification_service
 
 router = APIRouter(
@@ -67,3 +73,35 @@ def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends
         "company_id": data.company_id,
         "jd_id": data.jd_id
     }
+
+@router.post("/match",
+    summary="AI 면접 후 최종 직무 매칭",
+    description="""
+    면접이 종료된 사용자의 데이터를 기반으로 최종 직무 매칭을 실행합니다.
+    1. Soft Match로 1차 필터링(유사도 기반)을 수행합니다.
+    2. Hard Filter(학력, 경력, 자격증)로 2차 필터링을 수행합니다.
+    3. 최종 매칭된 직무 리스트를 반환합니다.
+    """,
+    responses={
+        200: {
+            "description": "매칭 성공",
+            "model": List[MatchResponse]
+        },
+        404: {
+            "description": "매칭 에러",
+            "model": MatchErrorResponse
+        }
+    },
+)
+def test_match(req:MatchRequest, db: Session = Depends(get_db)):
+    RV = make_RV(db, req.user_id)
+    if RV is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No embeddings found for the given user_id."
+        )
+    SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
+    results = SM.run()
+    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
+    final_results = HF.run()
+    return final_results
