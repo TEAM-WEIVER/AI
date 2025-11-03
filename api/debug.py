@@ -12,6 +12,7 @@ from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.interview import Interview
 from dependency import get_eval_service, get_notification_service
+from services.softmatch import *
 
 router = APIRouter(
     tags=["DEBUG"]
@@ -74,7 +75,7 @@ def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends
         "jd_id": data.jd_id
     }
 
-@router.post("/match",
+@router.post("/debug/match",
     summary="AI 면접 후 최종 직무 매칭",
     description="""
     면접이 종료된 사용자의 데이터를 기반으로 최종 직무 매칭을 실행합니다.

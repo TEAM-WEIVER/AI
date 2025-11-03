@@ -12,7 +12,7 @@ class hardFilterSignature(dspy.Signature):
   """
 
   # JD (기업 측 정보)
-  JD: str = dspy.InputField(
+  requirements: str = dspy.InputField(
     desc="기업의 필수 자격 요건이 담긴 텍스트"
   )
 

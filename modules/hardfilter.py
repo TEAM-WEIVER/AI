@@ -17,14 +17,17 @@ class HardFilter:
         self.certifications = certifications
         self.db = db
         
-    def check(self,jd_id: int) -> tuple[bool, str]:
+    def check(self,company: SkillFitResult) -> tuple[bool, str]:
+        requirements = self.db.query(CompanyEmbedding) \
+            .filter(CompanyEmbedding.jd_id == company.jd_id) \
+            .with_entities(CompanyEmbedding.requirements) \
+            .first()
 
-        JD=""
-        if JD == "":
+        if requirements == "":
             return True, "자격조건 없음"
         
         response = HardFilter.extractor(
-            JD=JD,
+            requirements=requirements,
             education=self.education,
             experiences=self.experiences,
             certifications=self.certifications

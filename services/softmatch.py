@@ -86,10 +86,10 @@ async def run_evaluation(task: EvaluationTask, user_id: int, user_name:str, eval
                 task.question,
                 task.answer
             )
-
+            print(result)
             # 기술 스택 임베딩
             if(result["technical"].score >= 2):
-                embedding = Embedding.user_tech_embedding(result["technical"])
+                embedding = Embedding.user_tech_embedding(result["skill_stack"])
                 insert_technical(db, user_id, user_name, embedding, result["skill_stack"])
             eval_result['technical'] = result["technical"]
 

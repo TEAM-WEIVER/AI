@@ -24,6 +24,7 @@ class CompanyEmbedding(Base):
     title = Column(String, nullable=True)
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(768), nullable=False)
+    requirements = Column(Text, nullable=False)
 
 class UserCulturefitEmbedding(Base):
     __tablename__ = "user_culturefit_embeddings"

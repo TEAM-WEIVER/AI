@@ -9,7 +9,7 @@ from database import get_db
 
 # 코사인 유사도 계산
 class SoftMatch:
-    top_k = 5
+    top_k = 3
     weight_skill = 0.7
     weight_culture = 0.3
 
