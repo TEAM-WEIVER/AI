@@ -64,3 +64,10 @@ class InterviewRecord(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     session = relationship("InterviewSession", back_populates="interviews")
+
+class UserSkillKeyword(Base):
+    __tablename__ = "user_skill_keywords"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    skill_tag = Column(String, nullable=False, index=True)

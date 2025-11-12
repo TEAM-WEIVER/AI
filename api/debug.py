@@ -1,16 +1,19 @@
 from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import func, select, desc
 from pydantic import BaseModel
 
 from database import get_db
 from models.extract import ExtractionResult
 from models.evaluation import EvalRequest, EvalResponse
 from models.schemas import *
-from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding
-from modules.extract import ResumeExtractionModule, InterviewExtractionModule
+from models.debug_sehemas import *
+from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding, UserSkillKeyword
+from modules.extract import ResumeExtractionModule, InterviewExtractionModule, SkillKeywordExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.interview import Interview
+from modules.normalize import normalize
 from dependency import get_eval_service, get_notification_service
 from services.softmatch import *
 
@@ -106,3 +109,55 @@ def test_match(req:MatchRequest, db: Session = Depends(get_db)):
     HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
     final_results = HF.run()
     return final_results
+
+@router.post("/debug/insert_user_skill_keyword")
+def insert_user_skill_keyword(req:UserSkillKeywordRequest, db: Session = Depends(get_db)):
+    keywords = SkillKeywordExtractionModule.forward(question=req.question, answer=req.answer)
+    canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
+    embeddings_list = []
+    for tag in searchable_index_tags:
+        db_keyword = UserSkillKeyword(
+            user_id=req.user_id,
+            skill_tag=tag
+        )
+        embeddings_list.append(db_keyword)
+    db.add_all(embeddings_list)
+    db.commit()
+    return canonical_tags, searchable_index_tags
+
+# 기업에서 사용
+@router.post("/debug/hybrid_match")
+def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
+    if not req.jd_skills:
+        return {}
+
+    # 2. '일치하는 스킬 태그의 개수'를 계산하는 집계 함수
+    match_count = func.count(UserSkillKeyword.skill_tag).label("match_count")
+
+    # 3. SQLAlchemy ORM 쿼리(Statement) 생성
+    # (JD의 스킬셋과 일치하는 태그만 필터링한 후, user_id별로 개수를 셉니다)
+    stmt = (
+        select(UserSkillKeyword.user_id, match_count)
+        .filter(UserSkillKeyword.skill_tag.in_(req.jd_skills))
+        .group_by(UserSkillKeyword.user_id)
+        .order_by(desc(match_count)) # '일치 개수'가 많은 순서로 정렬
+        .limit(100)
+    )
+
+    # 4. 쿼리 실행 및 결과 반환
+    results_dict = {}
+    try:
+        # stmt를 실행하면 (user_id, match_count) 튜플의 리스트가 반환됨
+        results = db.execute(stmt).fetchall()
+        
+        # RRF 융합을 위해 {user_id: score} 딕셔너리로 변환
+        results_dict = {
+            user_id: int(count) for user_id, count in results
+        }
+            
+    except Exception as e:
+        print(f"Error executing keyword match count ORM query: {e}")
+        db.rollback()
+        return {}
+
+    return results_dict
