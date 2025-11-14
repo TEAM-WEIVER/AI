@@ -2,6 +2,7 @@ from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, st
 from sqlalchemy.orm import Session
 from sqlalchemy import func, select, desc
 from pydantic import BaseModel
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from database import get_db
 from models.extract import ExtractionResult
@@ -43,7 +44,6 @@ def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
             user_name=data.user_name,
             original_text=text,
             embedding=emb.tolist(),
-            category=cat
         )
         embeddings_list.append(db_embedding)
 
@@ -124,6 +124,51 @@ def insert_user_skill_keyword(req:UserSkillKeywordRequest, db: Session = Depends
     db.add_all(embeddings_list)
     db.commit()
     return canonical_tags, searchable_index_tags
+
+@router.post("/debug/inset_user_skillfit_embedding")
+def insert_user_skillfit_embedding(req: UserSkillfitEmbeddingCreate, db: Session = Depends(get_db)):
+    chunk_size=1000,
+    chunk_overlap=100,
+    length_function=len,
+    master_text = f"{req.resume_exp}\n\n{req.essays}\n\n{req.interview}"
+    chunks = text_splitter.split_text(master_text)
+    chunk_vectors = MODEL.encode(chunks)
+    representative_vector = np.mean(chunk_vectors, axis=0)
+    db_embedding = UserEmbedding(
+        user_id=req.user_id,
+        user_name=req.user_name,
+        original_text=master_text,
+        embedding=representative_vector.tolist(),
+    )
+    db.add(db_embedding)
+    db.commit()
+    return{
+        "user_id": req.user_id,
+        "num_chunks": len(chunks)
+    }
+
+
+@router.post("/debug/insert_JD_Embedding")
+def insert_JD_Embedding(req:HybridMatchRequest, db: Session = Depends(get_db)):
+    
+    combined_text = f"{req.job_details}\n{req.job_description}\n{req.jd_preferred}"
+    embedding = Embedding.model.encode(combined_text, convert_to_numpy=True)
+    db_embedding = CompanyEmbedding(
+        company_id=req.company_id,
+        company_name=req.company_name,
+        jd_id=req.jd_id,
+        title=req.title,
+        original_text=combined_text,
+        embedding=embedding.tolist()
+    )
+
+    db.add(db_embedding)
+    db.commit()
+    return {
+        "company_id": req.company_id,
+        "jd_id": req.jd_id,
+        "combined_text": combined_text
+    }
 
 # 기업에서 사용
 @router.post("/debug/hybrid_match")

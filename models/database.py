@@ -12,7 +12,6 @@ class UserEmbedding(Base):
     user_name = Column(String, nullable=True)
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(768), nullable=False) 
-    category = Column(String, nullable=True)
 
 class CompanyEmbedding(Base):
     __tablename__ = "company_embeddings"
