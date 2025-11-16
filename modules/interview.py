@@ -54,8 +54,8 @@ class Interview:
                     answer=eval_answer,
                     criteria=[
                         CriteriaOptions.B, 
-                        CriteriaOptions.E, 
-                        CriteriaOptions.F
+                        CriteriaOptions.D, 
+                        CriteriaOptions.E
                     ],
                     role=self.role
                 )
@@ -69,7 +69,7 @@ class Interview:
                     criteria=[
                         CriteriaOptions.A,
                         CriteriaOptions.D,
-                        CriteriaOptions.G
+                        CriteriaOptions.F
                     ],
                     role=self.role
                 )
@@ -82,8 +82,8 @@ class Interview:
                     answer=eval_answer,
                     criteria=[
                         CriteriaOptions.C,
-                        CriteriaOptions.E,
-                        CriteriaOptions.F
+                        CriteriaOptions.D,
+                        CriteriaOptions.E
                     ],
                     role=self.role
                 )
@@ -92,7 +92,7 @@ class Interview:
             case 999:
                 final_question = None
                 evaluation_task = None
-        
+                        
         response = InterviewResponse(result=final_question, state=next_state, session_id=self.session_id)
         return response, evaluation_task
     

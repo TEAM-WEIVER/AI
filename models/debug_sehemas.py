@@ -10,16 +10,26 @@ class UserSkillKeywordRequest(BaseModel):
 class HybridMatchRequest(BaseModel):
     company_id: int
     jd_skills: List[str]
+    jd_id: int
+    requirements: str
+
+class UserSkillfitEmbeddingCreate(BaseModel):
+    user_id: int
+    user_name: str
+    resume_exp: str
+    essays: str
+    interview: str
+
+class JDEmbeddingCreate(BaseModel):
+    company_id: int
     company_name: str
     jd_id: int
     title: str
     job_details: str
     job_description: str
     jd_preferred: str
-    requirements: str
 
-class UserSkillfitEmbeddingCreate(BaseModel):
+class DebugSkillFitResult(BaseModel):
     user_id: int
-    resume_exp: str
-    essays: str
-    interview: str
+    user_name: str
+    similarity: float

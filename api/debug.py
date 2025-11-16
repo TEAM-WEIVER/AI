@@ -125,14 +125,12 @@ def insert_user_skill_keyword(req:UserSkillKeywordRequest, db: Session = Depends
     db.commit()
     return canonical_tags, searchable_index_tags
 
-@router.post("/debug/inset_user_skillfit_embedding")
+@router.post("/debug/insert_user_skillfit_embedding")
 def insert_user_skillfit_embedding(req: UserSkillfitEmbeddingCreate, db: Session = Depends(get_db)):
-    chunk_size=1000,
-    chunk_overlap=100,
-    length_function=len,
+    splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=100)
     master_text = f"{req.resume_exp}\n\n{req.essays}\n\n{req.interview}"
-    chunks = text_splitter.split_text(master_text)
-    chunk_vectors = MODEL.encode(chunks)
+    chunks = splitter.split_text(master_text)
+    chunk_vectors = Embedding.model.encode(chunks)
     representative_vector = np.mean(chunk_vectors, axis=0)
     db_embedding = UserEmbedding(
         user_id=req.user_id,
@@ -173,36 +171,26 @@ def insert_JD_Embedding(req:HybridMatchRequest, db: Session = Depends(get_db)):
 # 기업에서 사용
 @router.post("/debug/hybrid_match")
 def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
-    if not req.jd_skills:
-        return {}
+    
+    RV = db.query(CompanyEmbedding).filter(CompanyEmbedding.jd_id == req.jd_id).first()
+    SM = SoftMatch(company_id=req.company_id, RV=RV, jd_skills=req.jd_skills, db=db)
 
-    # 2. '일치하는 스킬 태그의 개수'를 계산하는 집계 함수
-    match_count = func.count(UserSkillKeyword.skill_tag).label("match_count")
+    keyword_results = SM.keyword_skill_fit()
+    vector_results = SM.vector_skill_fit()
 
-    # 3. SQLAlchemy ORM 쿼리(Statement) 생성
-    # (JD의 스킬셋과 일치하는 태그만 필터링한 후, user_id별로 개수를 셉니다)
-    stmt = (
-        select(UserSkillKeyword.user_id, match_count)
-        .filter(UserSkillKeyword.skill_tag.in_(req.jd_skills))
-        .group_by(UserSkillKeyword.user_id)
-        .order_by(desc(match_count)) # '일치 개수'가 많은 순서로 정렬
-        .limit(100)
+    RRF_results = SM.reciprocal_rank_fusion([
+        keyword_results, keyword_results, keyword_results, keyword_results,
+        vector_results
+        ])
+
+    skillfit_top_ids = [user_id for user_id, score in RRF_results]
+    skillfit_scores = dict(RRF_results)
+    
+    culturefit_scores = SM.vector_culture_fit(skillfit_top_ids)
+
+    final_scores = SM.calculate_final_ranking(
+        skillfit_scores,
+        culturefit_scores
     )
-
-    # 4. 쿼리 실행 및 결과 반환
-    results_dict = {}
-    try:
-        # stmt를 실행하면 (user_id, match_count) 튜플의 리스트가 반환됨
-        results = db.execute(stmt).fetchall()
-        
-        # RRF 융합을 위해 {user_id: score} 딕셔너리로 변환
-        results_dict = {
-            user_id: int(count) for user_id, count in results
-        }
-            
-    except Exception as e:
-        print(f"Error executing keyword match count ORM query: {e}")
-        db.rollback()
-        return {}
-
-    return results_dict
+    
+    return final_scores

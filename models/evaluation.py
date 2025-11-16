@@ -65,10 +65,9 @@ class CriteriaOptions(str, Enum):
     A = "consistency"
     B = "logic"
     C = "adaptability"
-    D = "technical"
-    E = "problem_solving"
-    F = "collaboration"
-    G = "learning"
+    D = "problem_solving"
+    E = "collaboration"
+    F = "learning"
 
 class EvaluationTask(BaseModel):
     session_id: int
