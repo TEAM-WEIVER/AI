@@ -194,3 +194,101 @@ def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
     )
     
     return final_scores
+
+# 역량 평가
+@router.post("/debug/capability_evaluation")
+async def capability_evaluation(req: EvaluationRequest, db: Session = Depends(get_db), eval_service: EvalModule = Depends(get_eval_service)):
+    report = await eval_service.run(req.interview_data)
+    return report
+
+@router.post("/interview", 
+    response_model=InterviewResponse,
+    summary="AI 면접 실시간 응답 처리",
+    description="""
+    사용자의 면접 답변을 받고, 다음 면접 질문을 생성합니다.
+    \n- `state` 값에 따라 면접의 시작, 진행, 종료 상태를 관리합니다.
+    \n백그라운드 태스크로 면접 답변 분석합니다.
+    """,
+)
+async def interview(
+    req:InterviewRequest, 
+    background_tasks: BackgroundTasks, 
+    db: Session = Depends(get_db),
+    eval_service: EvalModule = Depends(get_eval_service),
+    notification_service: NotificationService = Depends(get_notification_service)
+):
+    IM = Interview(
+        db=db,
+        session_id= req.session_id, 
+        job=req.job,
+        essays=req.essays,
+        role=req.role, 
+        name=req.user_name, 
+        user_id=req.user_id
+    )
+    response, evaluation_task = IM.manager(req.interview_history, req.state)
+    if evaluation_task:
+        background_tasks.add_task(
+                run_evaluation, 
+                evaluation_task,
+                req.user_id,
+                req.user_name,
+                eval_service,
+                notification_service,
+                req.session_id,
+                response.state,
+                db
+            )
+    return response
+
+@router.post(
+    "/results/user/{session_id}",
+    response_model=FinalAnalysisResponse,
+    summary="최종 분석 및 매칭 결과 조회",
+    description="""
+    사용자의 ID와 인터뷰 세션 ID를 기반으로 AI가 분석한 모든 결과(이력서, 컬처핏, 면접)와
+    최종 추천 직무 목록을 DB에서 조회하여 반환합니다.
+    
+    이 API는 분석이 완료된 후 최종 유저 리포트 화면에서 호출됩니다.
+    """,
+)
+def get_final_analysis_and_match_results(session_id: int,req: MatchRequest, db: Session = Depends(get_db)):
+    
+    query = db.query(InterviewRecord.analysis).filter(
+        InterviewRecord.session_id == session_id
+    )
+    total_scores = defaultdict(float)
+    category_counts = defaultdict(int) # 평균 계샨용
+    analysis_list = [row.analysis for row in query.all()]
+    for analysis_str in analysis_list:
+        if not analysis_str:
+            continue
+        try:
+            analysis_dict = json.loads(analysis_str)
+        except json.JSONDecodeError:
+            print(f"Warning: JSON 파싱 오류 발생. (데이터: {analysis_str})")
+            continue
+        for category_name, category_data in analysis_dict.items():
+            
+            if isinstance(category_data.get('score'), (int, float)):
+                total_scores[category_name] += category_data['score']
+                category_counts[category_name] += 1
+            else:
+                print(f"Warning: 'score' 누락 (category: {category_name})")
+    
+    average_scores = {}
+    for category_name in total_scores:
+        if category_counts[category_name] > 0:
+            average_scores[category_name] = total_scores[category_name] / category_counts[category_name]
+    
+    print(dict(average_scores))
+    matching_result = match(req,db)
+    if matching_result==404:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No embeddings found for the given user_id."
+        )
+    return {
+        "final_score": average_scores,
+        "match_response": matching_result
+    }

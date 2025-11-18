@@ -33,3 +33,13 @@ class DebugSkillFitResult(BaseModel):
     user_id: int
     user_name: str
     similarity: float
+
+class Turn(BaseModel):
+    question: str
+    answer: str
+
+class InterviewData(BaseModel):
+    turns: List[Turn]
+
+class EvaluationRequest(BaseModel):
+    interview_data: InterviewData

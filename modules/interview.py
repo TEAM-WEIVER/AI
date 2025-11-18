@@ -40,61 +40,56 @@ class Interview:
             case 0:
                 if self.session_id is None:
                         self.session_id = self._create_new_session()
-                opening = f"{self.name}님 안녕하세요 면접을 시작하겠습니다."
-                question = self.skill_alpha(manager_acknowledgement=opening)
-                final_question = opening + question
-                evaluation_task = None
+                # opening = f"{self.name}님 안녕하세요 면접을 시작하겠습니다."
+                # question = self.skill_alpha(manager_acknowledgement=opening)
+                # final_question = opening + question
+                final_question = f"{self.name}님 안녕하세요 면접을 시작하겠습니다. 자소서에 있는 프로젝트 중 본인이 직접 설계한 시스템 또는 기능 구조를 간단히 설명해 주세요. 왜 그 구조를 선택했나요 대안과 비교했을 때 장단점은 무엇이었나요?"
                 next_state=1
+
             case 1:
-                final_question = self.tech_interview(interview_history=history_str)
-                skill_list = InterviewExtractionModule.skill(eval_question,eval_answer)
-                evaluation_task = EvaluationTask(
-                    session_id=self.session_id,
-                    question=eval_question,
-                    answer=eval_answer,
-                    criteria=[
-                        CriteriaOptions.B, 
-                        CriteriaOptions.D, 
-                        CriteriaOptions.E
-                    ],
-                    role=self.role
-                )
+                final_question = "기술 인터뷰가 종료되었습니다."
                 next_state=2
+            # case 1:
+            #     final_question = self.tech_interview(interview_history=history_str)
+            #     skill_list = InterviewExtractionModule.skill(eval_question,eval_answer)
+            #     evaluation_task = EvaluationTask(
+            #         session_id=self.session_id,
+            #         question=eval_question,
+            #         answer=eval_answer,
+            #         criteria=[
+            #             CriteriaOptions.B, 
+            #             CriteriaOptions.D, 
+            #             CriteriaOptions.E
+            #         ],
+            #         role=self.role
+            #     )
+            #     next_state=2
+            # case 2:
+            #     final_question = self.team_conflict(interview_history=history_str)
+            #     evaluation_task = EvaluationTask(
+            #         session_id=self.session_id,
+            #         question=eval_question,
+            #         answer=eval_answer,
+            #         criteria=[
+            #             CriteriaOptions.A,
+            #             CriteriaOptions.D,
+            #             CriteriaOptions.F
+            #         ],
+            #         role=self.role
+            #     )
+            #     next_state=3
             case 2:
-                final_question = self.team_conflict(interview_history=history_str)
-                evaluation_task = EvaluationTask(
-                    session_id=self.session_id,
-                    question=eval_question,
-                    answer=eval_answer,
-                    criteria=[
-                        CriteriaOptions.A,
-                        CriteriaOptions.D,
-                        CriteriaOptions.F
-                    ],
-                    role=self.role
-                )
+                final_question = f"{self.name}님 인성 면접을 시작하겠습니다. 기존에 해오던 방식과 완전히 다른, 본인의 아이디어로 새로운 변화를 시도하여 성공하거나 혹은 실패했던 경험에 대해 이야기해주세요"
                 next_state=3
             case 3:
-                final_question = "인터뷰가 종료되었습니다."
-                evaluation_task = EvaluationTask(
-                    session_id=self.session_id,
-                    question=eval_question,
-                    answer=eval_answer,
-                    criteria=[
-                        CriteriaOptions.C,
-                        CriteriaOptions.D,
-                        CriteriaOptions.E
-                    ],
-                    role=self.role
-                )
+                final_question = "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
                 next_state=999
             
             case 999:
                 final_question = None
-                evaluation_task = None
                         
         response = InterviewResponse(result=final_question, state=next_state, session_id=self.session_id)
-        return response, evaluation_task
+        return response
     
     def skill_alpha(self, manager_acknowledgement: str) -> str:
         skill_alpha_evaluator = dspy.Predict(SkillAlphaSignature)

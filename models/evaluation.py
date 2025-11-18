@@ -75,3 +75,9 @@ class EvaluationTask(BaseModel):
     answer: str
     criteria: List[CriteriaOptions]
     role: str
+
+class EvaluationResult(BaseModel):
+    score: float
+    rationale: str
+    reasoning: str
+    evidence_quote: Optional[str] = None

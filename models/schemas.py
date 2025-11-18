@@ -99,3 +99,16 @@ class InterviewResponse(BaseModel):
     session_id: int
     result: str
     state: int
+
+class Essay(BaseModel):
+    question: str
+    answer: str
+
+class ExtractEssayRequest(BaseModel):
+    user_id: int
+    essay: list[Essay]
+
+class ExtractEssayResponse(BaseModel):
+    user_id: int
+    user_provided_tags: list[str]
+    skill_tags: list[str]
