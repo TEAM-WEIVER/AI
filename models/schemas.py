@@ -112,3 +112,38 @@ class ExtractEssayResponse(BaseModel):
     user_id: int
     user_provided_tags: list[str]
     skill_tags: list[str]
+
+class UserProfile(BaseModel):
+    user_id: int
+    education: Optional[str] = None
+    experiences: Optional[str] = None
+    certifications: Optional[str] = None
+
+class HybridMatchRequest(BaseModel):
+    company_id: int
+    jd_skills: List[str]
+    jd_id: int
+    requirements: str
+
+class Turn(BaseModel):
+    question: str
+    answer: str
+
+class InterviewData(BaseModel):
+    turns: List[Turn]
+
+class EvaluationRequest(BaseModel):
+    user_id: int
+    user_name: str
+    interview_data: InterviewData
+
+class InsertInterviewResultRequest(BaseModel):
+    user_profile: UserProfile
+    user_name: str
+    essays: List[Essay]                     # 자소서
+    skill_interview: InterviewData          # 기술 면접 내용
+    culture_interview: InterviewData        # 인성 면접 내용
+
+class InsertInterviewResultResponse(BaseModel):
+    user_id: int
+    extracted_culturefit: ExtractionCultureResult

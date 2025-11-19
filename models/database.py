@@ -10,6 +10,9 @@ class UserEmbedding(Base):
     embedding_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     user_id = Column(Integer, nullable=False, index=True)
     user_name = Column(String, nullable=True)
+    education = Column(Text)
+    experiences = Column(Text)
+    certifications = Column(Text)
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(768), nullable=False) 
 

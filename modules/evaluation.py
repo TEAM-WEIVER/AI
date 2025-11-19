@@ -91,7 +91,6 @@ class EvalModule:
                 all_criteria_averages.append(avg_score)
             
             # 5. "criteria_summary"에 기준별 요약 정보 추가
-            #    (수정된 부분: reasoning, evidence_quote 리스트 추가)
             final_report["criteria_summary"][criterion] = {
                 "average_score": avg_score,         
                 "scores_per_turn": scores,          

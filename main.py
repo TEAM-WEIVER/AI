@@ -3,6 +3,7 @@ import os
 from fastapi import FastAPI, Request
 import boto3
 import logging
+import mlflow
 
 from api.worker import router as softmatch_router
 from api.debug import router as debug_router
@@ -24,8 +25,9 @@ bedrock = dspy.LM(
 )
 
 dspy.configure(lm=bedrock)
+mlflow.set_experiment("Hybrid_Matching")
 
 app = FastAPI()
 app.include_router(softmatch_router)
-app.include_router(debug_router)
 app.include_router(company_router)
+app.include_router(debug_router)

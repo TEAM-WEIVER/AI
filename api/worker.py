@@ -1,8 +1,10 @@
 import json
 from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.dialects.postgresql import insert
 from pydantic import BaseModel
 from collections import defaultdict
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from models.extract import ExtractionResult
 from models.evaluation import EvalRequest, EvalResponse
@@ -14,8 +16,10 @@ from modules.embedding import Embedding
 from modules.interview import Interview
 from modules.normalize import normalize
 from services.softmatch import *
+from services.worker import *
 from database import get_db
 from dependency import get_eval_service, get_notification_service
+
 router = APIRouter(
     prefix="/worker",
     tags=["구직자용 API"],
@@ -76,20 +80,32 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
 def extract_skills_from_essay(req: ExtractEssayRequest, db: Session = Depends(get_db)):
     user_provided_tags = []
     tags = []
+    all_skill_data_for_upsert = []
     for essay in req.essay:
         keywords = SkillKeywordExtractionModule.forward(question=essay.question, answer=essay.answer)
         canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
-        embeddings_list = []
         for tag in searchable_index_tags:
-            db_keyword = UserSkillKeyword(
-                user_id=req.user_id,
-                skill_tag=tag
-            )
-            embeddings_list.append(db_keyword)
-        db.add_all(embeddings_list)
-        db.commit()
+                all_skill_data_for_upsert.append({
+                    "user_id": req.user_id,
+                    "skill_tag": tag
+                })
         user_provided_tags.extend(canonical_tags)
         tags.extend(searchable_index_tags)
+
+    if all_skill_data_for_upsert:
+        unique_skill_data = list({(d['user_id'], d['skill_tag']): d for d in all_skill_data_for_upsert}.values())
+        
+        insert_stmt = insert(UserSkillKeyword).values(unique_skill_data)
+
+        # ON CONFLICT DO NOTHING (고유 키 충돌 시 무시) 적용
+        on_conflict_stmt = insert_stmt.on_conflict_do_nothing(
+            index_elements=['user_id', 'skill_tag'] 
+        )
+        
+        # 3. DB 실행
+        db.execute(on_conflict_stmt)
+    
+    db.commit()
 
     return {
         "user_id": req.user_id,
@@ -123,4 +139,91 @@ async def interview(
     )
     response = IM.manager(req.interview_history, req.state)
 
+    return response
+
+# 지원자 인터뷰 결과 저장
+@router.post("/insert/interview_result",
+    response_model=InsertInterviewResultResponse,
+    summary="기술 면접 내용 저장",
+    description="""
+    사용자의 프로필를 받아 DB에 저장합니다.
+    \n- 평가 결과 요약과 상세 내용을 함께 저장합니다.
+    """,
+)
+async def insert_interview_result(req: InsertInterviewResultRequest, db: Session = Depends(get_db)):
+    try:
+        skill_task = asyncio.to_thread(
+            calculate_skill_embedding,
+            req.user_profile.experiences,
+            req.essays,
+            req.skill_interview
+        )
+        culture_task = calculate_culture_embedding(req.culture_interview)
+
+        (skill_text, skill_vector), (culture_text, culture_vector, culture_result) = await asyncio.gather(
+            skill_task, 
+            culture_task
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+
+    try:
+        # 1. 스킬핏 객체 생성
+        skill_db_entry = UserEmbedding(
+            user_id=req.user_profile.user_id,
+            user_name=req.user_name,
+            education=req.user_profile.education,
+            experiences=req.user_profile.experiences,
+            certifications=req.user_profile.certifications,
+            original_text=skill_text,
+            embedding=skill_vector,
+        )
+        db.add(skill_db_entry)
+
+        # 2. 컬처핏 객체 생성
+        culture_db_entry = UserCulturefitEmbedding(
+            user_id=req.user_profile.user_id,
+            user_name=req.user_name,
+            original_text=culture_text,
+            embedding=culture_vector
+        )
+        db.add(culture_db_entry)
+
+        db.commit()
+        
+    except Exception as e:
+        db.rollback() # DB 저장 실패 시 되돌리기
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+    return {
+        "user_id": req.user_profile.user_id,
+        "extracted_culturefit": culture_result
+    }
+
+# 지원자 분석
+@router.post("/evaluate_interview",
+    response_model=EvalResponse,
+    summary="면접 답변 평가",
+    description="""
+    사용자의 면접 답변 데이터를 받아 평가를 수행합니다.
+    \n- 각 답변에 대한 분석 결과와 종합 평가를 반환합니다.
+    """,
+)
+async def evaluate_interview(
+    req: EvaluationRequest,
+    eval_service: EvalModule = Depends(get_eval_service),
+    db: Session = Depends(get_db)
+):
+    # 유저 임베딩 생성 및 저장
+    db_embedding = UserEmbedding(
+        user_id=req.user_id,
+        user_name=req.user_name,
+        original_text=text,
+        embedding=emb.tolist(),
+    )
+    embeddings_list.append(db_embedding)
+
+    # 인터뷰 평가 수행
+    response = eval_service.run(req.interview_data)
     return response
