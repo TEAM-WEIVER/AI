@@ -1,15 +1,11 @@
-import json
-from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
+from fastapi import APIRouter, Depends
 import mlflow
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
-from collections import defaultdict
 import pandas as pd
 
 from database import get_db
 from models.schemas import *
 from models.database import CompanyEmbedding
-from modules.embedding import Embedding
 from modules.search import SoftMatch
 from modules.hardfilter import HardFilter
 
@@ -18,7 +14,13 @@ router = APIRouter(
     tags=["기업용 API"],
 )
 
-@router.post("/hybrid_match",)
+@router.post("/hybrid_match",
+    response_model=HybridMatchResponse,
+    summary="하이브리드 매칭 테스트",
+    description="""
+    특정 채용공고에 대해 하이브리드 매칭 알고리즘을 실행하고,
+    최종 후보자 ID와 점수, 하드 필터링 근거를 반환합니다.
+    """,)
 def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
     with mlflow.start_run(run_name=f"Match_{req.jd_id}_{pd.Timestamp.now().strftime('%Y%m%d%H%M')}") as run:
         keyword_weight = 4

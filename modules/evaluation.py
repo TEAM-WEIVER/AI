@@ -9,7 +9,7 @@ from datetime import datetime
 import asyncio
 
 from signatures.evaluation import *
-from models.evaluation import EvalRequest, EvalResponse, CategoryResult, EvaluationResult
+from models.evaluation import CategoryResult, EvaluationResult, CriterionSummary
 from models.debug_sehemas import InterviewData
 
 class EvalModule:
@@ -43,7 +43,7 @@ class EvalModule:
         )
         return evaluation_output
     
-    async def run(self,interview_json: InterviewData):
+    async def run(self,interview_json: InterviewData) -> CriterionSummary:
         interview_history = []
 
         aggregation_data = {
@@ -100,42 +100,6 @@ class EvalModule:
             }
 
         return final_report
-
-    # async def testTechnical(self, role:str, question:str, answer: str) -> Dict:
-    #     response = await asyncio.to_thread(
-    #         self.tech_evaluator,
-    #         role=role,
-    #         question=question,
-    #         answer=answer
-    #     )
-    #     eval_result = response.technical
-    #     skill_stack = eval_result.skill_stack
-    #     eval_field_names = [
-    #         "concept", 
-    #         "practical_use", 
-    #         "problem_solving", 
-    #         "scalability_optimization"
-    #     ]
-    #     scores = [getattr(eval_result, field).score for field in eval_field_names]
-    #     rationales = [getattr(eval_result, field).rationale for field in eval_field_names]
-
-    #     final_score = sum(scores) / len(scores) if scores else 0.0
-    #     combined_rationale = " | ".join(rationales)
-
-    #     mlflow.set_experiment("interview_eval_baseline")
-    #     run_name = f"testUser123_TechnicalEval_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-
-    #     with mlflow.start_run(run_name=run_name):
-    #         mlflow.log_params({"user_id": "testUser123", "category": "technical"})
-    #         mlflow.log_params({"original": answer})
-    #         mlflow.log_param("rationale", combined_rationale)
-
-    #         mlflow.log_metric("score", final_score)
-
-    #     return {
-    #         "skill_stack": skill_stack,
-    #         "technical": CategoryResult(score=final_score,rationale= combined_rationale)
-    #     }
 
 class DynamicEvalModule(dspy.Module):
     def __init__(self):

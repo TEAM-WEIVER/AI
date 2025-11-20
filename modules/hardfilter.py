@@ -1,11 +1,9 @@
 import dspy
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from signatures.hardfilter import hardFilterSignature
-from models.schemas import SkillFitResult, MatchResponse, UserProfile
-from models.database import CompanyEmbedding, UserEmbedding
-from database import get_db
+from models.database import UserEmbedding
+from models.hardfilter import HardFilteringResult
 
 class HardFilter:
     extractor = dspy.Predict(hardFilterSignature)
@@ -27,14 +25,14 @@ class HardFilter:
             return True, "자격조건 없음"
         
         response = HardFilter.extractor(
-            requirements=requirements,
+            requirements=self.requirements,
             education=user_profile.education,
             experiences=user_profile.experiences,
             certifications=user_profile.certifications
         )
         return response.is_match, response.reason
     
-    def run(self):
+    def run(self) -> list[HardFilteringResult]:
         results = []
         for user in self.user_list:
             is_match, reason = self.check(user[0])

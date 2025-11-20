@@ -1,30 +1,22 @@
-import json
-from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
+import asyncio
 from sqlalchemy.orm import Session
-from sqlalchemy.dialects.postgresql import insert
-from pydantic import BaseModel
-from collections import defaultdict
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from models.extract import ExtractionResult
-from models.evaluation import EvalRequest, EvalResponse
+from models.evaluation import EvalResponse
 from models.schemas import *
-from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding, UserSkillKeyword
-from modules.extract import ResumeExtractionModule, InterviewExtractionModule, SkillKeywordExtractionModule
+from models.database import UserEmbedding, UserCulturefitEmbedding
+from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.interview import Interview
-from modules.normalize import normalize
-from services.softmatch import *
 from services.worker import *
-from database import get_db
-from dependency import get_eval_service, get_notification_service
+from database import get_db, get_db_session_maker
+from dependency import get_eval_service
 
 router = APIRouter(
     prefix="/worker",
     tags=["구직자용 API"],
 )
-
 
 @router.post("/extract_resume",
     response_model=ResumeResponse, 
@@ -77,36 +69,12 @@ def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_
     \n- 추출된 스킬 키워드 리스트를 반환합니다.
     """,
 )
-def extract_skills_from_essay(req: ExtractEssayRequest, db: Session = Depends(get_db)):
-    user_provided_tags = []
-    tags = []
-    all_skill_data_for_upsert = []
-    for essay in req.essay:
-        keywords = SkillKeywordExtractionModule.forward(question=essay.question, answer=essay.answer)
-        canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
-        for tag in searchable_index_tags:
-                all_skill_data_for_upsert.append({
-                    "user_id": req.user_id,
-                    "skill_tag": tag
-                })
-        user_provided_tags.extend(canonical_tags)
-        tags.extend(searchable_index_tags)
-
-    if all_skill_data_for_upsert:
-        unique_skill_data = list({(d['user_id'], d['skill_tag']): d for d in all_skill_data_for_upsert}.values())
-        
-        insert_stmt = insert(UserSkillKeyword).values(unique_skill_data)
-
-        # ON CONFLICT DO NOTHING (고유 키 충돌 시 무시) 적용
-        on_conflict_stmt = insert_stmt.on_conflict_do_nothing(
-            index_elements=['user_id', 'skill_tag'] 
-        )
-        
-        # 3. DB 실행
-        db.execute(on_conflict_stmt)
-    
-    db.commit()
-
+def extract_skills_from_essay(req: ExtractEssayRequest, SessionLocal = Depends(get_db_session_maker)):
+    user_provided_tags, tags = extract_skill_keywords(
+        req.user_id, 
+        InterviewData(turns=[Turn(question=e.question, answer=e.answer) for e in req.essay]), 
+        SessionLocal
+    )
     return {
         "user_id": req.user_id,
         "user_provided_tags": user_provided_tags,
@@ -123,10 +91,7 @@ def extract_skills_from_essay(req: ExtractEssayRequest, db: Session = Depends(ge
 )
 async def interview(
     req:InterviewRequest, 
-    background_tasks: BackgroundTasks, 
-    db: Session = Depends(get_db),
-    eval_service: EvalModule = Depends(get_eval_service),
-    notification_service: NotificationService = Depends(get_notification_service)
+    db: Session = Depends(get_db)
 ):
     IM = Interview(
         db=db,
@@ -213,17 +178,19 @@ async def insert_interview_result(req: InsertInterviewResultRequest, db: Session
 async def evaluate_interview(
     req: EvaluationRequest,
     eval_service: EvalModule = Depends(get_eval_service),
-    db: Session = Depends(get_db)
+    SessionLocal = Depends(get_db_session_maker)
 ):
-    # 유저 임베딩 생성 및 저장
-    db_embedding = UserEmbedding(
-        user_id=req.user_id,
-        user_name=req.user_name,
-        original_text=text,
-        embedding=emb.tolist(),
-    )
-    embeddings_list.append(db_embedding)
+    # 스킬 키워드 추출
+    task_keywords = asyncio.to_thread(extract_skill_keywords, req.user_id, req.skill_interview, SessionLocal)    
+    task_evaluation = asyncio.to_thread(eval_service.run, req.skill_interview)
+    results = await asyncio.gather(task_keywords,task_evaluation)
+    user_provided_tags, tags = results[0]
+    response = results[1]
 
-    # 인터뷰 평가 수행
-    response = eval_service.run(req.interview_data)
-    return response
+    return {
+        "user_id": req.user_id,
+        "user_name": req.user_name,
+        "skill_tags": tags,
+        "user_provided_tags": user_provided_tags,
+        "evaluation": response
+    }

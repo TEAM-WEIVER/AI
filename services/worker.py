@@ -1,11 +1,16 @@
 import asyncio
 import numpy as np
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.dialects.postgresql import insert
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from models.schemas import InsertInterviewResultRequest, InsertInterviewResultResponse, Essay, InterviewData
-from modules.extract import InterviewExtractionModule
+from models.schemas import Essay, InterviewData
+from models.extract import ExtractionResult
+from models.database import UserEmbedding, UserSkillKeyword
+from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
 from modules.embedding import Embedding
+from modules.normalize import normalize
+
 
 # 1. 스킬핏 임베딩 계산 함수 (CPU Bound -> Thread로 보냄)
 def calculate_skill_embedding(experiences: str, essays: list[Essay], skill_interview: InterviewData):
@@ -34,3 +39,59 @@ async def calculate_culture_embedding(culture_interview: InterviewData):
     embedding = await asyncio.to_thread(Embedding.schwartz_embedding, result)
     
     return culture_answer, embedding.tolist(), result
+
+def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, db: Session):
+    embeddings, categories, texts = Embedding.resume_embedding(result)
+    embeddings_list = []
+    for emb, cat, text in zip(embeddings, categories, texts):
+        db_embedding = UserEmbedding(
+            user_id=user_id,
+            user_name=user_name,
+            original_text=text,
+            embedding=emb.tolist(),
+            category=cat
+        )
+        embeddings_list.append(db_embedding)
+
+    db.add_all(embeddings_list)
+    db.commit()
+    db.refresh(db_embedding)
+    return True
+
+def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionLocal: sessionmaker):
+    db = SessionLocal()
+    try:
+        user_provided_tags = []
+        tags = []
+        all_skill_data_for_upsert = []
+        for turn in interview_data.turns:
+            keywords = SkillKeywordExtractionModule.forward(question=turn.question, answer=turn.answer)
+            canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
+            for tag in searchable_index_tags:
+                    all_skill_data_for_upsert.append({
+                        "user_id": user_id,
+                        "skill_tag": tag
+                    })
+            user_provided_tags.extend(canonical_tags)
+            tags.extend(searchable_index_tags)
+
+        if all_skill_data_for_upsert:
+            unique_skill_data = list({(d['user_id'], d['skill_tag']): d for d in all_skill_data_for_upsert}.values())
+            
+            insert_stmt = insert(UserSkillKeyword).values(unique_skill_data)
+
+            # ON CONFLICT DO NOTHING (고유 키 충돌 시 무시) 적용
+            on_conflict_stmt = insert_stmt.on_conflict_do_nothing(
+                index_elements=['user_id', 'skill_tag'] 
+            )
+            
+            # 3. DB 실행
+            db.execute(on_conflict_stmt)
+        
+        db.commit()
+        return user_provided_tags, tags
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

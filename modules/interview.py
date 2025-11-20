@@ -3,9 +3,7 @@ from sqlalchemy.orm import Session
 
 from signatures.interview import SkillAlphaSignature, TechInterviewSignature, TeamConflictSignature
 from models.schemas import InterviewResponse, InterviewHistoryEntry
-from models.evaluation import EvaluationTask, CriteriaOptions
 from models.database import InterviewSession
-from modules.extract import InterviewExtractionModule
 
 class Interview:
 
@@ -26,10 +24,8 @@ class Interview:
         self.session_id = new_session.id
         return self.session_id
 
-    def manager(self,interview_history: list[InterviewHistoryEntry],state: int) -> (InterviewResponse,EvaluationTask):
+    def manager(self,interview_history: list[InterviewHistoryEntry],state: int) -> InterviewResponse:
         if state != 0:
-            eval_question = interview_history[-1].question
-            eval_answer = interview_history[-1].answer
             history_str = []
             for entry in interview_history:
                 history_str.append(f"Q: {entry.question}")
@@ -49,35 +45,6 @@ class Interview:
             case 1:
                 final_question = "기술 인터뷰가 종료되었습니다."
                 next_state=2
-            # case 1:
-            #     final_question = self.tech_interview(interview_history=history_str)
-            #     skill_list = InterviewExtractionModule.skill(eval_question,eval_answer)
-            #     evaluation_task = EvaluationTask(
-            #         session_id=self.session_id,
-            #         question=eval_question,
-            #         answer=eval_answer,
-            #         criteria=[
-            #             CriteriaOptions.B, 
-            #             CriteriaOptions.D, 
-            #             CriteriaOptions.E
-            #         ],
-            #         role=self.role
-            #     )
-            #     next_state=2
-            # case 2:
-            #     final_question = self.team_conflict(interview_history=history_str)
-            #     evaluation_task = EvaluationTask(
-            #         session_id=self.session_id,
-            #         question=eval_question,
-            #         answer=eval_answer,
-            #         criteria=[
-            #             CriteriaOptions.A,
-            #             CriteriaOptions.D,
-            #             CriteriaOptions.F
-            #         ],
-            #         role=self.role
-            #     )
-            #     next_state=3
             case 2:
                 final_question = f"{self.name}님 인성 면접을 시작하겠습니다. 기존에 해오던 방식과 완전히 다른, 본인의 아이디어로 새로운 변화를 시도하여 성공하거나 혹은 실패했던 경험에 대해 이야기해주세요"
                 next_state=3

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, Dict, Literal, List
+from typing import Optional, Dict, Union, List
 from enum import Enum
 
 class EvalRequest(BaseModel):
@@ -81,3 +81,17 @@ class EvaluationResult(BaseModel):
     rationale: str
     reasoning: str
     evidence_quote: Optional[str] = None
+
+class TurnScore(BaseModel):
+    """단일 평가 턴에서 특정 기준에 대해 부여된 점수와 관련 메타데이터"""
+    turn_id: Union[int, str] = Field(..., description="평가 턴의 고유 ID 또는 인덱스")
+    score: float = Field(..., description="해당 턴에서 부여된 점수")
+
+# 2. 평가 기준 요약 정보의 모델
+class CriterionSummary(BaseModel):
+    """특정 평가 기준에 대한 종합 요약 정보"""
+    average_score: float = Field(..., description="해당 기준의 모든 턴 점수의 평균")
+    scores_per_turn: List[TurnScore] = Field(..., description="각 평가 턴에서 부여된 점수 및 메타데이터 리스트")
+    rationales: List[str] = Field(..., description="해당 기준에 대해 수집된 모든 근거(Rationale) 텍스트 모음")
+    reasonings: List[str] = Field(..., description="해당 기준에 대해 수집된 모든 생각 사슬(Reasoning) 텍스트 모음")
+    evidence_quotes: List[str] = Field(..., description="해당 기준을 뒷받침하기 위해 수집된 모든 인용(Evidence Quotes) 텍스트 모음")

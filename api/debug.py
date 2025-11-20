@@ -5,12 +5,9 @@ from pydantic import BaseModel
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from database import get_db
-from models.extract import ExtractionResult
-from models.evaluation import EvalRequest, EvalResponse
-from models.schemas import *
 from models.debug_sehemas import *
-from models.database import UserEmbedding, CompanyEmbedding, UserCulturefitEmbedding, UserSkillKeyword
-from modules.extract import ResumeExtractionModule, InterviewExtractionModule, SkillKeywordExtractionModule
+from models.database import UserEmbedding, CompanyEmbedding, UserSkillKeyword
+from modules.extract import SkillKeywordExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
 from modules.interview import Interview
@@ -200,46 +197,6 @@ def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
 async def capability_evaluation(req: EvaluationRequest, db: Session = Depends(get_db), eval_service: EvalModule = Depends(get_eval_service)):
     report = await eval_service.run(req.interview_data)
     return report
-
-@router.post("/interview", 
-    response_model=InterviewResponse,
-    summary="AI 면접 실시간 응답 처리",
-    description="""
-    사용자의 면접 답변을 받고, 다음 면접 질문을 생성합니다.
-    \n- `state` 값에 따라 면접의 시작, 진행, 종료 상태를 관리합니다.
-    \n백그라운드 태스크로 면접 답변 분석합니다.
-    """,
-)
-async def interview(
-    req:InterviewRequest, 
-    background_tasks: BackgroundTasks, 
-    db: Session = Depends(get_db),
-    eval_service: EvalModule = Depends(get_eval_service),
-    notification_service: NotificationService = Depends(get_notification_service)
-):
-    IM = Interview(
-        db=db,
-        session_id= req.session_id, 
-        job=req.job,
-        essays=req.essays,
-        role=req.role, 
-        name=req.user_name, 
-        user_id=req.user_id
-    )
-    response, evaluation_task = IM.manager(req.interview_history, req.state)
-    if evaluation_task:
-        background_tasks.add_task(
-                run_evaluation, 
-                evaluation_task,
-                req.user_id,
-                req.user_name,
-                eval_service,
-                notification_service,
-                req.session_id,
-                response.state,
-                db
-            )
-    return response
 
 @router.post(
     "/results/user/{session_id}",
