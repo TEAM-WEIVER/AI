@@ -44,18 +44,21 @@ class Interview:
 
             case 1:
                 final_question = "기술 인터뷰가 종료되었습니다."
-                next_state=2
+                next_state=777
+
             case 2:
-                final_question = f"{self.name}님 인성 면접을 시작하겠습니다. 기존에 해오던 방식과 완전히 다른, 본인의 아이디어로 새로운 변화를 시도하여 성공하거나 혹은 실패했던 경험에 대해 이야기해주세요"
-                next_state=3
-            case 3:
                 final_question = "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
                 next_state=999
+
+            case 777:
+                final_question = f"{self.name}님 인성 면접을 시작하겠습니다. 기존에 해오던 방식과 완전히 다른, 본인의 아이디어로 새로운 변화를 시도하여 성공하거나 혹은 실패했던 경험에 대해 이야기해주세요"
+                next_state=2
             
             case 999:
                 final_question = None
                         
         response = InterviewResponse(result=final_question, state=next_state, session_id=self.session_id)
+        print(state,"--->",next_state)
         return response
     
     def skill_alpha(self, manager_acknowledgement: str) -> str:

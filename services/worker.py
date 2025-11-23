@@ -1,10 +1,11 @@
 import asyncio
 import numpy as np
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select, text, func, desc
 from sqlalchemy.dialects.postgresql import insert
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from models.schemas import Essay, InterviewData
+from models.schemas import Essay, InterviewData, UserProfile
 from models.extract import ExtractionResult
 from models.database import UserEmbedding, UserSkillKeyword
 from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
@@ -40,22 +41,36 @@ async def calculate_culture_embedding(culture_interview: InterviewData):
     
     return culture_answer, embedding.tolist(), result
 
-def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, db: Session):
-    embeddings, categories, texts = Embedding.resume_embedding(result)
-    embeddings_list = []
-    for emb, cat, text in zip(embeddings, categories, texts):
-        db_embedding = UserEmbedding(
-            user_id=user_id,
-            user_name=user_name,
-            original_text=text,
-            embedding=emb.tolist(),
-            category=cat
-        )
-        embeddings_list.append(db_embedding)
-
-    db.add_all(embeddings_list)
+def insert_user_resume(user_profile: UserProfile, user_name: str, db: Session):
+    db_embedding = UserEmbedding(
+        user_id=user_profile.user_id,
+        user_name=user_name,
+        education=user_profile.education,
+        experiences=user_profile.experiences,
+        certifications=user_profile.certifications
+    )
+    db.add(db_embedding)
     db.commit()
-    db.refresh(db_embedding)
+    return True
+
+def update_user_resume(user_profile: UserProfile, user_name: str, db: Session):
+    # 1. 기존 레코드 조회
+    # user_id가 Primary Key는 아니지만, Unique하게 관리된다고 가정합니다.
+    existing_record = db.execute(
+        select(UserEmbedding)
+        .where(UserEmbedding.user_id == user_profile.user_id)
+    ).scalar_one_or_none()
+    
+    # 2. 로직 분기: UPDATE 또는 INSERT
+    if existing_record:
+        # 🟢 UPDATE 로직: 기존 객체의 속성을 변경
+        print(f"User ID {user_profile.user_id}: 기존 레코드를 업데이트합니다.")
+        
+        existing_record.user_name = user_name
+        existing_record.education = user_profile.education
+        existing_record.experiences = user_profile.experiences
+        existing_record.certifications = user_profile.certifications
+    db.commit()
     return True
 
 def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionLocal: sessionmaker):

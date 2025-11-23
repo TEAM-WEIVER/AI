@@ -64,7 +64,8 @@ def insert_company_embedding(data: CompanyEmbeddingCreate, db: Session = Depends
         jd_id=data.jd_id,
         title=data.title,
         original_text=original_text,
-        embedding=embedding.tolist()
+        embedding=embedding.tolist(),
+        requirements=data.requirements
     )
 
     db.add(db_embedding)
@@ -144,7 +145,7 @@ def insert_user_skillfit_embedding(req: UserSkillfitEmbeddingCreate, db: Session
 
 
 @router.post("/debug/insert_JD_Embedding")
-def insert_JD_Embedding(req:HybridMatchRequest, db: Session = Depends(get_db)):
+def insert_JD_Embedding(req:JDEmbeddingCreate, db: Session = Depends(get_db)):
     
     combined_text = f"{req.job_details}\n{req.job_description}\n{req.jd_preferred}"
     embedding = Embedding.model.encode(combined_text, convert_to_numpy=True)
@@ -154,7 +155,8 @@ def insert_JD_Embedding(req:HybridMatchRequest, db: Session = Depends(get_db)):
         jd_id=req.jd_id,
         title=req.title,
         original_text=combined_text,
-        embedding=embedding.tolist()
+        embedding=embedding.tolist(),
+        requirements=req.requirements
     )
 
     db.add(db_embedding)

@@ -8,6 +8,7 @@ import mlflow
 from api.worker import router as softmatch_router
 from api.debug import router as debug_router
 from api.company import router as company_router
+from api.simulate import router as simulate_router
 from modules.evaluation import EvalModule
 from services.notification_service import NotificationService
 
@@ -30,4 +31,5 @@ mlflow.set_experiment("Hybrid_Matching")
 app = FastAPI()
 app.include_router(softmatch_router)
 app.include_router(company_router)
+app.include_router(simulate_router)
 app.include_router(debug_router)

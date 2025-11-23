@@ -29,6 +29,7 @@ class JDEmbeddingCreate(BaseModel):
     job_details: str
     job_description: str
     jd_preferred: str
+    requirements: str
 
 class DebugSkillFitResult(BaseModel):
     user_id: int
@@ -100,3 +101,12 @@ class UserProfile(BaseModel):
     education: Optional[str] = None
     experiences: Optional[str] = None
     certifications: Optional[str] = None
+
+class Essay(BaseModel):
+    question: str
+    answer: str
+
+class InsertInterviewResultRequest(BaseModel):
+    user_profile: UserProfile
+    user_name: str
+    essays: List[Essay]                     # 자소서

@@ -77,7 +77,7 @@ class EvalModule:
         final_report = {
             "criteria_summary": {},
             "overall_score": None,
-            "full_history": interview_history # 턴별 상세 평가 내역
+            # "full_history": interview_history # 턴별 상세 평가 내역
         }
         
         all_criteria_averages = []
@@ -98,6 +98,9 @@ class EvalModule:
                 "reasonings": data["reasonings"],    # 해당 기준의 모든 생각 사슬 모음
                 "evidence_quotes": data["evidence_quotes"] # 해당 기준의 모든 인용 모음
             }
+
+        overall = sum(all_criteria_averages) / len(all_criteria_averages)
+        final_report["overall_score"] = overall
 
         return final_report
 

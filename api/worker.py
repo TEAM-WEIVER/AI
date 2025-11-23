@@ -27,39 +27,37 @@ router = APIRouter(
     """,
 )
 def extract_resume(req: ResumeRequest, db: Session = Depends(get_db)):
-    result = ResumeExtractionModule.forward(req.resume)
-    insert_user_resume(result,req.user_id,req.user_name,db)
-    response = ResumeResponse(user_id=req.user_id,user_name=req.user_name,result=result)
+    update_user_resume(req.user_profile,req.user_name,db)
+    response = ResumeResponse(user_id=req.user_profile.user_id,user_name=req.user_name)
     return response
 
-@router.post("/extract_culturefit/essay",
-    response_model=CultureFitResponse,
-    summary="자소서 기반 컬처핏 추출 및 저장",
-    description="""
-    사용자의 자소서 문항(질문+답변)을 받아 컬처핏을 분석합니다.
-    \n- Schwartz 가치관 기반으로 분석 결과를 임베딩합니다.
-    \n- 분석 결과와 임베딩 벡터를 DB에 저장합니다.
-    \n- 사용자 ID, 이름, 분석 결과를 반환합니다.
-    """,
-)
-def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_db)):
-    result = InterviewExtractionModule.culture(question=req.question, answer=req.answer)
+# @router.post("/extract_culturefit/essay",
+#     response_model=CultureFitResponse,
+#     summary="자소서 기반 컬처핏 추출 및 저장",
+#     description="""
+#     사용자의 자소서 문항(질문+답변)을 받아 컬처핏을 분석합니다.
+#     \n- Schwartz 가치관 기반으로 분석 결과를 임베딩합니다.
+#     \n- 분석 결과와 임베딩 벡터를 DB에 저장합니다.
+#     \n- 사용자 ID, 이름, 분석 결과를 반환합니다.
+#     """,
+# )
+# async def extract_interview_culturefit(req: ExtractRequest, db: Session = Depends(get_db)):
+#     culture_text, culture_vector, culture_result = await calculate_culture_embedding(req.culture_interview)
+#     culture_db_entry = UserCulturefitEmbedding(
+#         user_id=req.user_id,
+#         user_name=req.user_name,
+#         original_text=culture_text,
+#         embedding=culture_vector
+#     )
+#     db.add(culture_db_entry)
 
-    embedding = Embedding.schwartz_embedding(result)
-    db_embedding = UserCulturefitEmbedding(
-        user_id=req.user_id,
-        user_name=req.user_name,
-        original_text=req.answer,
-        embedding=embedding.tolist()
-    )
-    db.add(db_embedding)
-    db.commit()
-    db.refresh(db_embedding)
-    return {
-        "user_id": req.user_id,
-        "user_name": req.user_name,
-        "extracted_culturefit": result
-    }
+#     db.commit()
+#     return {
+#         "user_id": req.user_id,
+#         "user_name": req.user_name,
+#         "embedding": culture_vector,
+#         "cultruefit_result": culture_result
+#     }
 
 @router.post("/extract_skills/essay",
     response_model=ExtractEssayResponse,
@@ -109,10 +107,11 @@ async def interview(
 # 지원자 인터뷰 결과 저장
 @router.post("/insert/interview_result",
     response_model=InsertInterviewResultResponse,
-    summary="기술 면접 내용 저장",
+    summary="AI 인터뷰 내용 저장",
     description="""
-    사용자의 프로필를 받아 DB에 저장합니다.
-    \n- 평가 결과 요약과 상세 내용을 함께 저장합니다.
+    구직자의 프로필 및 자소서, 기술 면접 내용을 받아 임베딩해 벡터DB에 저장합니다.
+    \n 인성 면접 내용을 받아 구직자의 문화 가치관을 벡터DB에 저장합니다.
+    \n 추출된 문화 가치관을 반환합니다.
     """,
 )
 async def insert_interview_result(req: InsertInterviewResultRequest, db: Session = Depends(get_db)):
@@ -168,11 +167,11 @@ async def insert_interview_result(req: InsertInterviewResultRequest, db: Session
 
 # 지원자 분석
 @router.post("/evaluate_interview",
-    response_model=EvalResponse,
+    response_model=EvaluationResponse,
     summary="면접 답변 평가",
     description="""
     사용자의 면접 답변 데이터를 받아 평가를 수행합니다.
-    \n- 각 답변에 대한 분석 결과와 종합 평가를 반환합니다.
+    \n- 각 답변에 대한 분석 결과와 기술 면접에서 추출한 스킬 키워드를 반환합니다.
     """,
 )
 async def evaluate_interview(
@@ -181,9 +180,9 @@ async def evaluate_interview(
     SessionLocal = Depends(get_db_session_maker)
 ):
     # 스킬 키워드 추출
-    task_keywords = asyncio.to_thread(extract_skill_keywords, req.user_id, req.skill_interview, SessionLocal)    
-    task_evaluation = asyncio.to_thread(eval_service.run, req.skill_interview)
-    results = await asyncio.gather(task_keywords,task_evaluation)
+    task_keywords = asyncio.to_thread(extract_skill_keywords, req.user_id, req.skill_interview, SessionLocal)  
+    task_evaluation = eval_service.run(req.skill_interview)  
+    results = await asyncio.gather(task_keywords, task_evaluation)
     user_provided_tags, tags = results[0]
     response = results[1]
 

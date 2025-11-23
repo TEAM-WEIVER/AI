@@ -74,7 +74,6 @@ class Embedding:
             schwartz_framework.호의,
             schwartz_framework.보편주의
         ])
-        vector = vector / np.linalg.norm(vector)
 
         return vector
     

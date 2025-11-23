@@ -1,9 +1,10 @@
-from sqlalchemy import select, text, func, select, desc
+from sqlalchemy import select, text, func, desc
 from sqlalchemy.orm import Session
 import numpy as np
 
 from models.database import UserEmbedding, UserCulturefitEmbedding, CompanyCulturefitEmbedding, UserSkillKeyword
 from models.debug_sehemas import DebugSkillFitResult
+from modules.normalize import normalize
 from database import get_db
 
 # 코사인 유사도 계산
@@ -21,13 +22,15 @@ class SoftMatch:
     def keyword_skill_fit(self) -> dict[int, int]:
         if not self.jd_skills:
             return {}
+        
+        canonical_tags, searchable_index_tags = normalize.IT_skills(self.jd_skills)
 
         # '일치하는 스킬 태그의 개수'를 계산하는 집계 함수
         match_count = func.count(UserSkillKeyword.skill_tag).label("match_count")
 
         stmt = (
             select(UserSkillKeyword.user_id, match_count)
-            .filter(UserSkillKeyword.skill_tag.in_(self.jd_skills))
+            .filter(UserSkillKeyword.skill_tag.in_(searchable_index_tags))
             .group_by(UserSkillKeyword.user_id)
             .order_by(desc(match_count)) # '일치 개수'가 많은 순서로 정렬
             .limit(100)
@@ -79,19 +82,19 @@ class SoftMatch:
 
         results_dict = {}
         
-        # 코사인 유사도 계산
+        # 유클리드 계산
         smtm2 = (
             select(
                 UserCulturefitEmbedding.user_id,
-                (UserCulturefitEmbedding.embedding.cosine_distance(vector)).label("distance")
+                (UserCulturefitEmbedding.embedding.l2_distance(vector)).label("distance")
             )
             .filter(UserCulturefitEmbedding.user_id.in_(user_ids))
         )
         rows = self.db.execute(smtm2).all()
 
         for r in rows:
-            results_dict[r.user_id] = 1 - r.distance
-
+            results_dict[r.user_id] = 1 / (1 + r.distance)
+            
         return results_dict
     
     def calculate_final_ranking(

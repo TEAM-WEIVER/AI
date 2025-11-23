@@ -28,3 +28,14 @@ def get_db():
 
 def get_db_session_maker():
     return SessionLocal
+
+BACKEND_DATABASE_URL = "postgresql+psycopg2://piudaadmin:vldnekdntmd1!@piuda-postgresql-dev.czwmu86ms4yl.us-east-1.rds.amazonaws.com:5432/postgres"
+backend_engine = create_engine(BACKEND_DATABASE_URL, echo=True)
+BackSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=backend_engine)
+BackendBase = declarative_base()
+def get_backend_db():
+    db = BackSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
