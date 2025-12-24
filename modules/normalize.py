@@ -28,7 +28,6 @@ class normalize:
                     continue # 다음 키워드로 넘어감
 
             # 4. 관계 조회 (Relation Lookup) -> 확장 태그 가져오기
-            
             # 4-1. 표준 스킬명 자체를 태그에 추가
             canonical_tags.add(canonical_name)
             searchable_index_tags.add(canonical_name)
@@ -37,7 +36,6 @@ class normalize:
             skill_info = IT_SKILL_GRAPH["relations"].get(canonical_name)
             
             if skill_info and "tags" in skill_info:
-                # list를 set에 한꺼번에 추가 (union)
                 searchable_index_tags.update(skill_info["tags"])
 
         return canonical_tags, searchable_index_tags

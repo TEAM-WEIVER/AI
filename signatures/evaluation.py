@@ -1,7 +1,5 @@
 import dspy
-from typing import Dict, Optional, Literal
-
-from models.evaluation import ITEvalResult
+from typing import Literal
 
 RUBRIC = {
     "consistency": {

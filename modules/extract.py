@@ -1,9 +1,9 @@
 import dspy
-import json
 
 from models.extract import ExtractionResult, ExtractionCultureResult
 from signatures.softmatch import extractSignature, extractCultureSignature, extractSkillSignature, extractSkillKeywordSignature
 
+# 이력서 추출 모듈
 class ResumeExtractionModule(dspy.Module):
     extractor = dspy.Predict(extractSignature)
 
@@ -12,6 +12,7 @@ class ResumeExtractionModule(dspy.Module):
         response = ResumeExtractionModule.extractor(essay=essay)
         return response.result
 
+# 인터뷰 추출 모듈
 class InterviewExtractionModule(dspy.Module):
     @staticmethod
     def culture(question:str, answer:str) -> ExtractionCultureResult:
@@ -25,6 +26,7 @@ class InterviewExtractionModule(dspy.Module):
         response = extractor(question=question, answer=answer)
         return response.skill
 
+# 기술 키워드 추출 모듈
 class SkillKeywordExtractionModule(dspy.Module):
     extractor = dspy.Predict(extractSkillKeywordSignature)
 

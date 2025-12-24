@@ -1,8 +1,9 @@
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 from pgvector.psycopg2 import register_vector
+import os
 
-DATABASE_URL = "postgresql+psycopg2://piudaadmin:vldnekdntmd1!@piuda-postgresql-vector-db.czwmu86ms4yl.us-east-1.rds.amazonaws.com:5432/postgres"
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 engine = create_engine(DATABASE_URL, echo=True)
 
@@ -29,7 +30,7 @@ def get_db():
 def get_db_session_maker():
     return SessionLocal
 
-BACKEND_DATABASE_URL = "postgresql+psycopg2://piudaadmin:vldnekdntmd1!@piuda-postgresql-dev.czwmu86ms4yl.us-east-1.rds.amazonaws.com:5432/postgres"
+BACKEND_DATABASE_URL = os.getenv("BACKEND_DATABASE_URL")
 backend_engine = create_engine(BACKEND_DATABASE_URL, echo=True)
 BackSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=backend_engine)
 BackendBase = declarative_base()

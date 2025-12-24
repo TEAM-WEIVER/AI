@@ -1,11 +1,10 @@
-from sqlalchemy import select, text, func, desc
+from sqlalchemy import select, func, desc
 from sqlalchemy.orm import Session
 import numpy as np
 
 from models.database import UserEmbedding, UserCulturefitEmbedding, CompanyCulturefitEmbedding, UserSkillKeyword
 from models.debug_sehemas import DebugSkillFitResult
 from modules.normalize import normalize
-from database import get_db
 
 # 코사인 유사도 계산
 class SoftMatch:
@@ -19,6 +18,7 @@ class SoftMatch:
         self.db = db
         self.jd_skills = jd_skills
     
+    # 키워드 매칭 기반 스킬 적합도 계산
     def keyword_skill_fit(self) -> dict[int, int]:
         if not self.jd_skills:
             return {}
@@ -48,6 +48,7 @@ class SoftMatch:
         }
         return keyword_results
 
+    # 벡터 기반 스킬 적합도 계산
     def vector_skill_fit(self) -> list[DebugSkillFitResult]:
         query_vector = self.RV.embedding
         stmt = (
@@ -69,6 +70,7 @@ class SoftMatch:
             
         return results_dict
     
+    # 벡터 기반 컬처 적합도 계산
     def vector_culture_fit(self, user_ids: list[int]):
         stmt = (
             select(CompanyCulturefitEmbedding.embedding)
@@ -97,6 +99,7 @@ class SoftMatch:
             
         return results_dict
     
+    # 최종 랭킹 계산
     def calculate_final_ranking(
         self,
         skillfit_scores: dict[int, float],
@@ -110,7 +113,7 @@ class SoftMatch:
             skillfit_score = skillfit_scores.get(user_id, 0)
             # 컬처핏 점수
             culturefit_score = culturefit_scores.get(user_id, 0)
-            # CPO 전략: 가중 평균
+            # 가중 평균
             final_score = (skillfit_score * self.skill_weight) + (culturefit_score * self.culture_weight)
             final_scores[user_id] = final_score
 
@@ -122,6 +125,7 @@ class SoftMatch:
         )
         return final_sorted_ranking
     
+    # RRF (Reciprocal Rank Fusion) 융합
     def reciprocal_rank_fusion(
         self,
         results_lists: list[dict[int, float]]

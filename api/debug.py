@@ -1,7 +1,5 @@
-from fastapi import APIRouter, Body, Depends, BackgroundTasks, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func, select, desc
-from pydantic import BaseModel
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from database import get_db
@@ -10,9 +8,8 @@ from models.database import UserEmbedding, CompanyEmbedding, UserSkillKeyword
 from modules.extract import SkillKeywordExtractionModule
 from modules.evaluation import EvalModule
 from modules.embedding import Embedding
-from modules.interview import Interview
 from modules.normalize import normalize
-from dependency import get_eval_service, get_notification_service
+from dependency import get_eval_service
 from services.softmatch import *
 
 router = APIRouter(

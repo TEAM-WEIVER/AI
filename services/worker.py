@@ -13,7 +13,7 @@ from modules.embedding import Embedding
 from modules.normalize import normalize
 
 
-# 1. 스킬핏 임베딩 계산 함수 (CPU Bound -> Thread로 보냄)
+# 1. 스킬핏 임베딩 계산 함수
 def calculate_skill_embedding(experiences: str, essays: list[Essay], skill_interview: InterviewData):
     essays_text = " ".join([f"Q: {essay.question}\nA: {essay.answer}" for essay in essays])
     interview_text = " ".join([f"Q: {turn.question}\nA: {turn.answer}" for turn in skill_interview.turns])
@@ -25,7 +25,7 @@ def calculate_skill_embedding(experiences: str, essays: list[Essay], skill_inter
     representative_vector = np.mean(chunk_vectors, axis=0)
     return master_text, representative_vector.tolist()
 
-# 2. 컬처핏 분석 및 임베딩 계산 함수 (I/O Bound + CPU Bound)
+# 2. 컬처핏 분석 및 임베딩 계산 함수
 async def calculate_culture_embedding(culture_interview: InterviewData):
     culture_question = " ".join([turn.question for turn in culture_interview.turns])
     culture_answer = " ".join([turn.answer for turn in culture_interview.turns])
@@ -55,7 +55,7 @@ def insert_user_resume(user_profile: UserProfile, user_name: str, db: Session):
 
 def update_user_resume(user_profile: UserProfile, user_name: str, db: Session):
     # 1. 기존 레코드 조회
-    # user_id가 Primary Key는 아니지만, Unique하게 관리된다고 가정합니다.
+    # user_id가 Primary Key는 아니지만, Unique하게 관리
     existing_record = db.execute(
         select(UserEmbedding)
         .where(UserEmbedding.user_id == user_profile.user_id)
@@ -63,7 +63,6 @@ def update_user_resume(user_profile: UserProfile, user_name: str, db: Session):
     
     # 2. 로직 분기: UPDATE 또는 INSERT
     if existing_record:
-        # 🟢 UPDATE 로직: 기존 객체의 속성을 변경
         print(f"User ID {user_profile.user_id}: 기존 레코드를 업데이트합니다.")
         
         existing_record.user_name = user_name
@@ -100,7 +99,6 @@ def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionL
                 index_elements=['user_id', 'skill_tag'] 
             )
             
-            # 3. DB 실행
             db.execute(on_conflict_stmt)
         
         db.commit()

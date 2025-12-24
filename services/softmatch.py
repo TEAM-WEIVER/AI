@@ -1,17 +1,12 @@
 from sqlalchemy.orm import Session
 import numpy as np
-import json
-import asyncio
 
 from models.debug_sehemas import UserProfile,MatchResponse
 from models.extract import ExtractionResult
-from models.database import UserEmbedding, InterviewRecord
-from models.evaluation import EvaluationTask
-from modules.evaluation import EvalModule
+from models.database import UserEmbedding
 from modules.embedding import Embedding
 from modules.search import SoftMatch
 from modules.hardfilter import HardFilter
-from services.notification_service import NotificationService
 
 # 대표 벡터 생성
 def make_RV(db: Session, user_id: int) -> np.ndarray:
@@ -41,6 +36,7 @@ def make_RV(db: Session, user_id: int) -> np.ndarray:
     print(representative_vector)
     return representative_vector
 
+# 사용자 기술 스킬 임베딩 저장
 def insert_technical(db: Session, user_id: int,user_name: str,embeddings, technical_skills: list[str]):
     embeddings_list = []
     for emb, text in zip(embeddings,technical_skills):
@@ -58,6 +54,7 @@ def insert_technical(db: Session, user_id: int,user_name: str,embeddings, techni
     db.refresh(db_embedding)
     return db_embedding
 
+# 사용자 이력서 임베딩 저장
 def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, db: Session):
     embeddings, categories, texts = Embedding.resume_embedding(result)
     embeddings_list = []
@@ -76,6 +73,7 @@ def insert_user_resume(result: ExtractionResult, user_id: int, user_name: str, d
     db.refresh(db_embedding)
     return True
 
+# 소프트매치 및 하드필터링 통합 매칭 서비스
 def match(req:UserProfile, db: Session)->MatchResponse:
     RV = make_RV(db, req.user_id)
 

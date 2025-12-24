@@ -87,7 +87,7 @@ class TurnScore(BaseModel):
     turn_id: Union[int, str] = Field(..., description="평가 턴의 고유 ID 또는 인덱스")
     score: float = Field(..., description="해당 턴에서 부여된 점수")
 
-# 2. 평가 기준 요약 정보의 모델
+# 평가 기준 요약 정보의 모델
 class CriterionSummary(BaseModel):
     """특정 평가 기준에 대한 종합 요약 정보"""
     average_score: float = Field(..., description="해당 기준의 모든 턴 점수의 평균")
@@ -95,3 +95,7 @@ class CriterionSummary(BaseModel):
     rationales: List[str] = Field(..., description="해당 기준에 대해 수집된 모든 근거(Rationale) 텍스트 모음")
     reasonings: List[str] = Field(..., description="해당 기준에 대해 수집된 모든 생각 사슬(Reasoning) 텍스트 모음")
     evidence_quotes: List[str] = Field(..., description="해당 기준을 뒷받침하기 위해 수집된 모든 인용(Evidence Quotes) 텍스트 모음")
+
+class FinalReport:
+    criteria_summary: Dict[str, CriterionSummary]
+    overall_score: Optional[float]

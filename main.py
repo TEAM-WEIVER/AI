@@ -1,19 +1,15 @@
 import dspy
 import os
-from fastapi import FastAPI, Request
-import boto3
-import logging
+from fastapi import FastAPI
 import mlflow
 
 from api.worker import router as softmatch_router
 from api.debug import router as debug_router
 from api.company import router as company_router
 from api.simulate import router as simulate_router
-from modules.evaluation import EvalModule
-from services.notification_service import NotificationService
 
 # Anthropic
-claude = dspy.LM("claude-3-haiku-20240307", api_key="YOUR_ANTHROPIC_API_KEY")
+claude = dspy.LM("claude-3-haiku-20240307", api_key="ANTHROPIC_API_KEY")
 # OpenAI
 gpt = dspy.LM("openai/gpt-4o-mini", api_key=os.getenv("OPENAI_API_KEY"))
 # Bedrock

@@ -70,7 +70,7 @@ def test_hybrid_match(req: HybridMatchRequest, db: Session = Depends(get_db)):
             }
             final_results.append(user_data)
         
-        # 💡 RRF 입력 데이터 (가장 초기 원점수) 기록
+        # RRF 입력 데이터 (가장 초기 원점수) 기록
         mlflow.log_dict(keyword_results, "raw_data/0_keyword_raw_scores.json")
         mlflow.log_dict(vector_results, "raw_data/0_vector_raw_scores.json")
         

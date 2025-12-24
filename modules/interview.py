@@ -1,12 +1,23 @@
+import asyncio
 import dspy
 from sqlalchemy.orm import Session
+from enum import IntEnum
 
 from signatures.interview import SkillAlphaSignature, TechInterviewSignature, TeamConflictSignature
 from models.schemas import InterviewResponse, InterviewHistoryEntry
 from models.database import InterviewSession
 
-class Interview:
+class InterviewState(IntEnum):
+    """
+    인터뷰 진행 상태를 정의
+    """
+    READY = 0                  # 인터뷰 시작 전 / 초기화
+    TECH_SESSION_END = 1       # 기술 면접 종료 안내
+    BEHAVIORAL_INTRO = 777     # 인성 면접 시작 멘트 및 전환
+    BEHAVIORAL_SESSION_END = 2 # 인성 면접 종료 안내
+    COMPLETED = 999            # 모든 인터뷰 종료
 
+class Interview:
     def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int):
         self.db = db
         self.job = job
@@ -24,7 +35,7 @@ class Interview:
         self.session_id = new_session.id
         return self.session_id
 
-    def manager(self,interview_history: list[InterviewHistoryEntry],state: int) -> InterviewResponse:
+    async def manager(self,interview_history: list[InterviewHistoryEntry],state: int) -> InterviewResponse:
         if state != 0:
             history_str = []
             for entry in interview_history:
@@ -33,33 +44,46 @@ class Interview:
             history_str="\n".join(history_str)
 
         match state:
-            case 0:
+            case InterviewState.READY:
                 if self.session_id is None:
-                        self.session_id = self._create_new_session()
+                        await self._run_sync_task(self._create_new_session)
+        
+                # 실제 질문 생성 예시
                 # opening = f"{self.name}님 안녕하세요 면접을 시작하겠습니다."
-                # question = self.skill_alpha(manager_acknowledgement=opening)
+                # question = await asyncio.wait_for(
+                #         self._run_sync_task(self.skill_alpha, opening),
+                #         timeout=15.0 
+                #     )
                 # final_question = opening + question
+
+                # 데모용 질문(질문 통일)
                 final_question = f"{self.name}님 안녕하세요 면접을 시작하겠습니다. 자소서에 있는 프로젝트 중 본인이 직접 설계한 시스템 또는 기능 구조를 간단히 설명해 주세요. 왜 그 구조를 선택했나요 대안과 비교했을 때 장단점은 무엇이었나요?"
-                next_state=1
+                next_state=InterviewState.TECH_SESSION_END
 
-            case 1:
+            case InterviewState.TECH_SESSION_END:
                 final_question = "기술 인터뷰가 종료되었습니다."
-                next_state=777
+                next_state=InterviewState.BEHAVIORAL_INTRO
 
-            case 2:
+            case InterviewState.BEHAVIORAL_SESSION_END:
                 final_question = "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
-                next_state=999
+                next_state=InterviewState.COMPLETED
 
-            case 777:
+            case InterviewState.BEHAVIORAL_INTRO:
                 final_question = f"{self.name}님 인성 면접을 시작하겠습니다. 기존에 해오던 방식과 완전히 다른, 본인의 아이디어로 새로운 변화를 시도하여 성공하거나 혹은 실패했던 경험에 대해 이야기해주세요"
-                next_state=2
-            
-            case 999:
+                next_state=InterviewState.BEHAVIORAL_SESSION_END
+
+            case InterviewState.COMPLETED:
                 final_question = None
                         
         response = InterviewResponse(result=final_question, state=next_state, session_id=self.session_id)
         print(state,"--->",next_state)
         return response
+    
+    async def _run_sync_task(self, func, *args, **kwargs):
+        """
+        Blocking I/O (LLM 호출, 동기 DB 등)를 별도 스레드에서 실행
+        """
+        return await asyncio.to_thread(func, *args, **kwargs)
     
     def skill_alpha(self, manager_acknowledgement: str) -> str:
         skill_alpha_evaluator = dspy.Predict(SkillAlphaSignature)

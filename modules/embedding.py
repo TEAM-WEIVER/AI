@@ -3,26 +3,6 @@ import numpy as np
 
 from models.extract import ExtractionResult, ExtractionCultureResult
 
-data = {
-    "experiences": [
-        {
-            "company": "삼성전자",
-            "duration": "3년",
-            "role": "백엔드 개발자"
-        }
-    ],
-    "technical_skills": [
-        "Java",
-        "Spring",
-        "Docker",
-        "Kubernetes"
-    ],
-    "certifications": [
-        "정보처리기사",
-        "AWS 자격증"
-    ]
-}
-
 class Embedding:
     # 텍스트로 풀어서 리스트 생성
     model = SentenceTransformer("sentence-transformers/all-mpnet-base-v2",device='cpu')
@@ -37,11 +17,6 @@ class Embedding:
             text = f"{exp.company}에서 {exp.duration} 동안 {exp.role}로 근무"
             texts.append(text)
             categories.append("experience")
-
-        # # 기술 스킬
-        # for skill in data.technical_skills:
-        #     texts.append(skill)
-        #     categories.append("skill")
 
         # 자격증
         for cert in data.certifications:

@@ -1,16 +1,14 @@
 from fastapi import APIRouter, Depends
 import re
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy import func, select, desc
+from sqlalchemy import select
 
-from api.worker import insert_interview_result
 from models.database import UserEmbedding, UserCulturefitEmbedding
 from models.debug_sehemas import InsertInterviewResultRequest
 from services.dynamoDB import *
 from services.worker import *
 from database import get_db, get_db_session_maker
 
-
+# 목업데이터 시뮬레이션 API
 router = APIRouter(
     prefix="/simulate",
     tags=["시뮬레이션 API"],

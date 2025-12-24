@@ -73,20 +73,3 @@ class UserSkillKeyword(Base):
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     user_id = Column(Integer, nullable=False, index=True)
     skill_tag = Column(String, nullable=False, index=True)
-
-# class CultureFitAnalysis(BackendBase):
-#     __tablename__ = "culture_fit_analysis"
-    
-#     analysis_id = Column(BigInt, primary_key=True, autoincrement=True)
-#     user_id = Column(BigInt, nullable=False, unique=True)
-    
-#     achievement = Column(Float)
-#     benevolence = Column(Float)
-#     conformity = Column(Float)
-#     hedonism = Column(Float)
-#     power = Column(Float)
-#     security = Column(Float)
-#     self_direction = Column(Float)
-#     stimulation = Column(Float)
-#     tradition = Column(Float)
-#     universalism = Column(Float)

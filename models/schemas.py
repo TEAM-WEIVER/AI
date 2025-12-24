@@ -2,10 +2,9 @@ from pydantic import BaseModel, RootModel, Field
 from typing import List, Optional, Dict
 
 from models.extract import ExtractionCultureResult
-from models.evaluation import CriterionSummary
-from models.hardfilter import HardFilteringResult
 
 # 구직자용 API 스키마 정의
+# region
 class UserProfile(BaseModel):
     user_id: int
     education: Optional[str] = None
@@ -106,7 +105,10 @@ class EvaluationResponse(BaseModel):
     user_provided_tags: List[str] = Field(..., description="사용자가 직접 입력한 태그 리스트")
     evaluation: EvaluationResult = Field(..., description="상세 평가 결과 객체")
 
+# endregion
+
 # 기업용 API 스키마 정의
+# region
 class HybridMatchRequest(BaseModel):
     company_id: int
     jd_skills: List[str]
@@ -159,3 +161,4 @@ class JDEmbeddingCreate(BaseModel):
     job_description: str = Field(
         ..., description="[채용 정보] 전체 텍스트."
     )
+# endregion
