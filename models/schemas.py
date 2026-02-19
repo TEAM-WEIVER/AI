@@ -78,6 +78,7 @@ class InsertInterviewResultRequest(BaseModel):
 class InsertInterviewResultResponse(BaseModel):
     user_id: int
     extracted_culturefit: ExtractionCultureResult
+    culture_axis: Dict[str, float]
 
 class EvaluationRequest(BaseModel):
     user_id: int

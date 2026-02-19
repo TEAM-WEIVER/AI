@@ -159,10 +159,17 @@ async def insert_interview_result(req: InsertInterviewResultRequest, db: Session
     except Exception as e:
         db.rollback() # DB 저장 실패 시 되돌리기
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+    
+    # 컬처 유형 분석
+    try:
+        culture_axis = calculate_culture_axis(culture_result)
+    except Exception as e:
+        raise HTTPException(status_code=501, detail=f"Culture fit Axis error: {str(e)}")
 
     return {
         "user_id": req.user_profile.user_id,
-        "extracted_culturefit": culture_result
+        "extracted_culturefit": culture_result,
+        "culture_axis": culture_axis
     }
 
 # 지원자 분석

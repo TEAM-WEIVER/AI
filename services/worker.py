@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from models.schemas import Essay, InterviewData, UserProfile
-from models.extract import ExtractionResult
+from models.extract import ExtractionCultureResult
 from models.database import UserEmbedding, UserSkillKeyword
 from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
 from modules.embedding import Embedding
@@ -40,6 +40,36 @@ async def calculate_culture_embedding(culture_interview: InterviewData):
     embedding = await asyncio.to_thread(Embedding.schwartz_embedding, result)
     
     return culture_answer, embedding.tolist(), result
+
+# 컬처핏 유형 좌표화 계산 함수
+def calculate_culture_axis(culture_result: ExtractionCultureResult) -> dict:
+    raw_scores = culture_result.model_dump()
+    
+    # 1. 중심화 : 응답 편향 제거
+    mean_score = sum(raw_scores.values()) / len(raw_scores)
+    centered = {k: v - mean_score for k, v in raw_scores.items()}
+    
+    # 2. 4대 가치군 점수 산출
+    # A군 (자율·혁신)
+    score_a = (centered["자기방향"] + centered["자극"]) / 2.0
+    
+    # B군 (성과·영향)
+    score_b = (centered["성취"] + centered["권력"] + centered["쾌락"]) / 3.0
+    
+    # C군 (안정·질서)
+    score_c = (centered["안전"] + centered["순응"] + centered["전통"]) / 3.0
+    
+    # D군 (관계·공동체)
+    score_d = (centered["호의"] + centered["보편주의"]) / 2.0
+
+    # 3. 최종 축(Axis) 좌표 도출
+    x_axis = score_a - score_c
+    y_axis = score_b - score_d
+
+    return {
+        "x_axis": round(x_axis, 4), 
+        "y_axis": round(y_axis, 4)
+    }
 
 def insert_user_resume(user_profile: UserProfile, user_name: str, db: Session):
     db_embedding = UserEmbedding(
