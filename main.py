@@ -11,7 +11,8 @@ from api.simulate import router as simulate_router
 # Anthropic
 claude = dspy.LM("claude-3-haiku-20240307", api_key="ANTHROPIC_API_KEY")
 # OpenAI
-gpt = dspy.LM("openai/gpt-4o-mini", api_key=os.getenv("OPENAI_API_KEY"))
+gpt = dspy.LM("openai/gpt-5-mini", api_key=os.getenv("OPENAI_API_KEY"))
+# gpt = dspy.LM("openai/gpt-4o-mini", api_key=os.getenv("OPENAI_API_KEY"))
 # Bedrock
 bedrock = dspy.LM(
     # haiku 3.5
@@ -21,7 +22,7 @@ bedrock = dspy.LM(
     region_name="us-east-1"
 )
 
-dspy.configure(lm=bedrock)
+dspy.configure(lm=gpt)
 mlflow.set_experiment("Hybrid_Matching")
 
 app = FastAPI()
