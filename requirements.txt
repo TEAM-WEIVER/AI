@@ -4,7 +4,6 @@ dspy
 mlflow
 sqlalchemy
 psycopg2-binary
-sentence-transformers
 pgvector
 dspy-ai
 boto3
