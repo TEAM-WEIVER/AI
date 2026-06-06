@@ -6,3 +6,9 @@ __pycache__/
 mlruns/
 venv/
 .DS_Store
+
+docker-compose.local.yaml
+Dockerfile.local
+.env.local
+
+*.db

@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
-from typing import Generic, TypeVar, Optional, Any
-from pydantic import BaseModel, Field, AwareDatetime, UUID4, TypeAdapter, Annotated, Union
+from typing import Generic, TypeVar, Optional, Annotated, Union, List, Dict, Any 
+from pydantic import BaseModel, Field, AwareDatetime, UUID4, TypeAdapter
 
 # 페이로드 제네릭 타입
 DataT = TypeVar('DataT')
@@ -33,7 +33,7 @@ class EventEnvelope(BaseModel, Generic[DataT]):
     version: str = Field(default="1.0", description="스키마 버전")
     data: DataT
 
-# region 구직자 프로필 동기화
+# region 구직자 분석
 class Education(BaseModel):
     education_level: str
     school_name: str
@@ -62,10 +62,31 @@ class ApplicantProfileChangedData(BaseModel):
     certifications: list[str]
     essay: list[EssayItem]
 
+class ApplicantProfileChangedEvent(EventEnvelope[ApplicantProfileChangedData]):
+    event_type: EventType["APPLICANT_PROFILE_CHANGED"]
+
 # Response Data (AI -> Spring)
 class ApplicantProfileSyncCompletedData(BaseModel):
     applicant_id: int
     synced: bool
+
+class ApplicantProfileSyncCompletedEvent(EventEnvelope[ApplicantProfileSyncCompletedData]):
+    event_type: EventType["APPLICANT_PROFILE_SYNC_COMPLETED"]
+
+class ApplicantAnalysisRequestedData(BaseModel):
+    applicant_id: int
+
+class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
+    event_type: EventType["APPLICANT_ANALYSIS_REQUESTED"]
+
+class ApplicantAnalysisCompletedData(BaseModel):
+    applicant_id: int
+    skill_tags: List[str]
+    job: str
+    role: str
+
+class ApplicantAnalysisCompletedEvent(EventEnvelope[ApplicantAnalysisCompletedData]):
+    event_type: EventType["APPLICANT_ANALYSIS_COMPLETED"]
 
 # endregion
 
@@ -86,6 +107,9 @@ class InterviewQuestionRequestedData(BaseModel):
     role: str
     last_interview: LastInterview
 
+class InterviewQuestionRequestedEvent(EventEnvelope[InterviewQuestionRequestedData]):
+    event_type: EventType["INTERVIEW_QUESTION_REQUESTED"]
+
 # Response Data (AI -> Spring)
 class InterviewQuestionGeneratedData(BaseModel):
     applicant_id: int
@@ -93,6 +117,47 @@ class InterviewQuestionGeneratedData(BaseModel):
     next_question_code: str
     sequence: int
     question: str
+
+class InterviewQuestionGeneratedEvent(EventEnvelope[InterviewQuestionGeneratedData]):
+    event_type: EventType["INTERVIEW_QUESTION_GENERATED"]
+
+# endregion
+
+# region 면접 결과 저장 및 평가
+
+class InterviewTranscriptSaveRequestedData(BaseModel):
+    applicant_id: int
+    interview_session_id: str
+    skill_interview: Dict[str, List[Dict[str, str]]] # {"turns": [{"question": "...", "answer": "..."}]}
+    culture_interview: Dict[str, List[Dict[str, str]]]
+
+class InterviewTranscriptSaveRequestedEvent(EventEnvelope[InterviewTranscriptSaveRequestedData]):
+    event_type: EventType["INTERVIEW_TRANSCRIPT_SAVE_REQUESTED"]
+
+class InterviewTranscriptSavedData(BaseModel):
+    applicant_id: int
+    interview_session_id: str
+    saved: bool
+
+class InterviewTranscriptSavedEvent(EventEnvelope[InterviewTranscriptSavedData]):
+    event_type: EventType["INTERVIEW_TRANSCRIPT_SAVED"]
+
+class InterviewReportRequestedData(BaseModel):
+    applicant_id: int
+    interview_session_id: str
+
+class InterviewReportRequestedEvent(EventEnvelope[InterviewReportRequestedData]):
+    event_type: EventType["INTERVIEW_REPORT_REQUESTED"]
+
+class InterviewReportCompletedData(BaseModel):
+    applicant_id: int
+    applicant_name: str
+    skill_tags: List[str]
+    user_provided_tags: List[str]
+    evaluation: Dict[str, Any] # criteria_summary, overall_score 등 복잡한 구조
+
+class InterviewReportCompletedEvent(EventEnvelope[InterviewReportCompletedData]):
+    event_type: EventType["INTERVIEW_REPORT_COMPLETED"]
 
 # endregion
 
@@ -104,7 +169,7 @@ class WorkStyle(BaseModel):
     operating_system: str
 
 # Request Data (Spring -> AI)
-class JdAnalysisRequestedData(BaseModel):
+class JDAnalysisRequestedData(BaseModel):
     jd_id: int
     company_id: int
     title: str
@@ -118,22 +183,66 @@ class JdAnalysisRequestedData(BaseModel):
     company_culture: str
     work_style: WorkStyle
 
+class JDAnalysisRequestedEvent(EventEnvelope[JDAnalysisRequestedData]):
+    event_type: EventType["JD_ANALYSIS_REQUESTED"]
+
 # Response Data (AI -> Spring)
-class JdAnalysisCompletedData(BaseModel):
+class JDAnalysisCompletedData(BaseModel):
     jd_id: int
     company_id: int
     original_text: str
     embedding: list[float]
+
+class JDAnalysisCompletedEvent(EventEnvelope[JDAnalysisCompletedData]):
+    event_type: EventType["JD_ANALYSIS_COMPLETED"]
+
+# endregion
+
+# region 매칭 요청 및 결과
+
+class MatchingRequestedData(BaseModel):
+    company_id: int
+    jd_id: int
+    required_skills: List[str]
+    requirements: str
+    competency_priorities: List[Dict[str, Any]]
+    trait_priorities: List[Dict[str, Any]]
+
+class MatchingRequestedEvent(EventEnvelope[MatchingRequestedData]):
+    event_type: EventType["MATCHING_REQUESTED"]
+
+class MatchResultItem(BaseModel):
+    applicant_id: int
+    skill_score: float
+    culture_score: float
+    final_score: float
+    reason: str
+
+class MatchingCompletedData(BaseModel):
+    jd_id: int
+    matches: List[MatchResultItem]
+
+class MatchingCompletedEvent(EventEnvelope[MatchingCompletedData]):
+    event_type: EventType["MATCHING_COMPLETED"]
+
 # endregion
 
 RequestEventUnion = Annotated[
     Union[
-        ApplicantProfileChangedData,
-        InterviewQuestionRequestedData,
-        JdAnalysisRequestedData,
-        ApplicantProfileSyncCompletedData,
-        InterviewQuestionGeneratedData,
-        JdAnalysisCompletedData
+        ApplicantProfileChangedEvent,
+        JDAnalysisRequestedEvent,
+        ApplicantAnalysisRequestedEvent,
+        MatchingRequestedEvent,
+        InterviewQuestionRequestedEvent,
+        InterviewTranscriptSaveRequestedEvent,
+        InterviewReportRequestedEvent,
+        ApplicantProfileSyncCompletedEvent,
+        JDAnalysisCompletedEvent,
+        ApplicantAnalysisCompletedEvent,
+        MatchingCompletedEvent,
+        InterviewQuestionGeneratedEvent,
+        InterviewTranscriptSavedEvent,
+        InterviewReportCompletedEvent
     ],
     Field(discriminator='event_type') # event_type 필드를 기준으로 모델을 자동 선택
 ]
