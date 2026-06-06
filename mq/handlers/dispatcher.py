@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy.orm import Session
 
-from models.event_queue import EventParser ,InterviewQuestionGeneratedEvent, InterviewQuestionGeneratedData
+from models.event_queue import *
 
 
 
