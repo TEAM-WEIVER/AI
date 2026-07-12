@@ -1,8 +1,7 @@
 import asyncio
 import numpy as np
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy import select, text, func, desc
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from models.schemas import Essay, InterviewData, UserProfile
@@ -72,12 +71,23 @@ def calculate_culture_axis(culture_result: ExtractionCultureResult) -> dict:
     }
 
 def insert_user_resume(user_profile: UserProfile, user_name: str, db: Session):
+    original_text = "\n".join(
+        part for part in [
+            user_profile.education or "",
+            user_profile.experiences or "",
+            user_profile.certifications or "",
+        ]
+        if part
+    ) or f"{user_name} profile"
+    embedding = Embedding.model.encode(original_text, convert_to_numpy=True).tolist()
     db_embedding = UserEmbedding(
         user_id=user_profile.user_id,
         user_name=user_name,
         education=user_profile.education,
         experiences=user_profile.experiences,
-        certifications=user_profile.certifications
+        certifications=user_profile.certifications,
+        original_text=original_text,
+        embedding=embedding,
     )
     db.add(db_embedding)
     db.commit()
@@ -99,6 +109,9 @@ def update_user_resume(user_profile: UserProfile, user_name: str, db: Session):
         existing_record.education = user_profile.education
         existing_record.experiences = user_profile.experiences
         existing_record.certifications = user_profile.certifications
+    else:
+        insert_user_resume(user_profile, user_name, db)
+        return True
     db.commit()
     return True
 
@@ -121,15 +134,17 @@ def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionL
 
         if all_skill_data_for_upsert:
             unique_skill_data = list({(d['user_id'], d['skill_tag']): d for d in all_skill_data_for_upsert}.values())
-            
-            insert_stmt = insert(UserSkillKeyword).values(unique_skill_data)
-
-            # ON CONFLICT DO NOTHING (고유 키 충돌 시 무시) 적용
-            on_conflict_stmt = insert_stmt.on_conflict_do_nothing(
-                index_elements=['user_id', 'skill_tag'] 
+            existing_tags = set(
+                db.execute(
+                    select(UserSkillKeyword.skill_tag)
+                    .where(UserSkillKeyword.user_id == user_id)
+                ).scalars().all()
             )
-            
-            db.execute(on_conflict_stmt)
+            db.add_all([
+                UserSkillKeyword(user_id=item["user_id"], skill_tag=item["skill_tag"])
+                for item in unique_skill_data
+                if item["skill_tag"] not in existing_tags
+            ])
         
         db.commit()
         return user_provided_tags, tags

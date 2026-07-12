@@ -1,79 +1,739 @@
 import asyncio
-from mq.producer import publish_event
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Iterable
+
+import aio_pika
 from sqlalchemy.orm import Session
 
-from models.event_queue import *
+from models.database import (
+    ApplicantProfile,
+    CompanyCulturefitEmbedding,
+    CompanyEmbedding,
+    InterviewQuestion,
+    InterviewReport,
+    InterviewTranscript,
+    UserCulturefitEmbedding,
+    UserEmbedding,
+    UserSkillKeyword,
+)
+from models.event_queue import (
+    ApplicantAnalysisCompletedData,
+    ApplicantAnalysisCompletedEvent,
+    ApplicantAnalysisRequestedEvent,
+    ApplicantProfileChangedEvent,
+    ApplicantProfileSyncCompletedData,
+    ApplicantProfileSyncCompletedEvent,
+    EventParser,
+    EventType,
+    InterviewQuestionGeneratedData,
+    InterviewQuestionGeneratedEvent,
+    InterviewQuestionRequestedEvent,
+    InterviewReportCompletedData,
+    InterviewReportCompletedEvent,
+    InterviewReportRequestedEvent,
+    InterviewTranscriptSaveRequestedEvent,
+    InterviewTranscriptSavedData,
+    InterviewTranscriptSavedEvent,
+    JDAnalysisCompletedData,
+    JDAnalysisCompletedEvent,
+    JDAnalysisRequestedEvent,
+    MatchResultItem,
+    MatchingCompletedData,
+    MatchingCompletedEvent,
+    MatchingRequestedEvent,
+)
+from models.schemas import Essay, InterviewData, Turn
+from modules.embedding import Embedding
+from modules.evaluation import EvalModule
+from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
+from modules.hardfilter import HardFilter
+from modules.interview import (
+    Interview as InterviewQuestionManager,
+    question_code_for_state,
+    state_for_next_question,
+)
+from modules.normalize import normalize
+from modules.search import SoftMatch
+from mq.producer import publish_event
+from services.worker import calculate_culture_embedding, calculate_skill_embedding
 
 
+eval_service = EvalModule()
 
-async def dispatch_event(raw_body: bytes, db: Session, channel):
-    """
-    1. 메시지 파싱 (Phase 2)
-    2. 이벤트 타입별 핸들러로 분기
-    """
-    # 1. Pydantic을 통한 검증 (필수값 누락/타입 오류 시 여기서 에러 발생 -> DLQ로 직행)
+
+async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.AbstractChannel):
     event = EventParser.validate_json(raw_body)
-    
-    # 2. 이벤트 분기
+
     match event.event_type:
-        case "INTERVIEW_QUESTION_REQUESTED":
+        case EventType.APPLICANT_PROFILE_CHANGED:
+            await handle_profile_sync(event, db, channel)
+        case EventType.JD_ANALYSIS_REQUESTED:
+            await handle_jd_analysis(event, db, channel)
+        case EventType.APPLICANT_ANALYSIS_REQUESTED:
+            await handle_applicant_analysis(event, db, channel)
+        case EventType.MATCHING_REQUESTED:
+            await handle_matching(event, db, channel)
+        case EventType.INTERVIEW_QUESTION_REQUESTED:
             await handle_interview_question(event, db, channel)
-            
-        case "APPLICANT_PROFILE_CHANGED":
-            # await handle_profile_sync(event, db, channel)
-            pass
-            
+        case EventType.INTERVIEW_TRANSCRIPT_SAVE_REQUESTED:
+            await handle_transcript_save(event, db, channel)
+        case EventType.INTERVIEW_REPORT_REQUESTED:
+            await handle_interview_report(event, db, channel)
         case _:
-            print(f"[Dispatcher] Unhandled event type: {event.event_type}")
+            print(f"[Dispatcher] Ignoring event type not consumed by AI: {event.event_type}")
 
-async def handle_interview_question(request_event: InterviewQuestionRequestedEvent, db: Session, channel):
-    """
-    면접 질문 생성 요청 처리 핸들러
-    """
+
+async def handle_profile_sync(
+    request_event: ApplicantProfileChangedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
     data = request_event.data
-    
-    # 1. DB 멱등성 검증 (Phase 3의 Insert-On-Conflict 활용)
-    # AI 추론 전에 DB에 저장부터 시도하여 중복을 막습니다.
-    is_duplicate = await save_interview_question_idempotent(
+    educations = [item.model_dump() for item in data.educations]
+    experiences = [item.model_dump() for item in data.experiences]
+    essays = [item.model_dump() for item in data.essay]
+    certifications = list(data.certifications)
+    profile_text = _build_profile_text(educations, experiences, certifications, essays)
+
+    profile = db.query(ApplicantProfile).filter(
+        ApplicantProfile.applicant_id == data.applicant_id
+    ).one_or_none()
+
+    if profile is None:
+        profile = ApplicantProfile(applicant_id=data.applicant_id)
+        db.add(profile)
+
+    profile.applicant_name = data.applicant_name
+    profile.educations = educations
+    profile.experiences = experiences
+    profile.certifications = certifications
+    profile.essays = essays
+    profile.original_text = profile_text
+
+    await _upsert_user_profile_embedding(
         db=db,
-        session_id=data.interview_session_id,
-        seq=data.sequence,
-        code=data.last_question_code or "START",
-        text="pending" # 임시 상태 저장
+        user_id=data.applicant_id,
+        user_name=data.applicant_name,
+        education=_education_text(educations),
+        experiences=_experience_text(experiences),
+        certifications=", ".join(certifications),
+        original_text=profile_text,
     )
-    
-    if is_duplicate:
-        # 이미 DB에 (session_id, sequence)가 존재함 -> 중복 수신
-        print(f"[Idempotency] Duplicate question request (Seq: {data.sequence}). Skipping AI logic.")
-        return # 그대로 함수를 종료하면 Consumer에서 ack 처리함 (MVP 정책)
+    db.commit()
 
-    # 2. 처음 수신한 메시지라면 AI 로직 수행 (ex: vLLM 호출 등)
-    # 실제 환경에서는 모델 추론 코드가 들어갑니다.
-    print(f"[AI Task] Generating question for session {data.interview_session_id}...")
-    await asyncio.sleep(2) # AI 추론 시뮬레이션
-    generated_question = "새로운 아이디어로 변화를 시도했던 경험을 말씀해주세요."
-    next_code = "C_01_00"
+    response_event = ApplicantProfileSyncCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.APPLICANT_PROFILE_SYNC_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=ApplicantProfileSyncCompletedData(
+            applicant_id=data.applicant_id,
+            synced=True,
+        ),
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
 
-    # 3. DB 최종 상태 업데이트 (임시 저장했던 text 업데이트)
-    # (업데이트 쿼리 로직 호출 생략)
 
-    # 4. 결과 이벤트 생성 (correlation_id 매핑)
-    
+async def handle_jd_analysis(
+    request_event: JDAnalysisRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    original_text = "\n".join(
+        [
+            data.detailed_job,
+            data.job_description,
+            data.requirements,
+            data.qualifications,
+            data.preferred_qualifications,
+        ]
+    )
+    embedding = await asyncio.to_thread(
+        Embedding.model.encode,
+        original_text,
+        convert_to_numpy=True,
+    )
+
+    jd_embedding = db.query(CompanyEmbedding).filter(
+        CompanyEmbedding.jd_id == data.jd_id
+    ).one_or_none()
+
+    if jd_embedding is None:
+        jd_embedding = CompanyEmbedding(jd_id=data.jd_id)
+        db.add(jd_embedding)
+
+    jd_embedding.company_id = data.company_id
+    jd_embedding.company_name = None
+    jd_embedding.title = data.title
+    jd_embedding.original_text = original_text
+    jd_embedding.embedding = embedding.tolist()
+    jd_embedding.requirements = data.requirements
+
+    culture_text = _company_culture_text(data.company_culture, data.work_style.model_dump())
+    if culture_text.strip():
+        culture_result = await asyncio.to_thread(
+            InterviewExtractionModule.culture,
+            question="이 회사의 조직문화와 일하는 방식을 Schwartz 가치관으로 분석해 주세요.",
+            answer=culture_text,
+        )
+        culture_embedding = Embedding.schwartz_embedding(culture_result).tolist()
+        culture_row = db.query(CompanyCulturefitEmbedding).filter(
+            CompanyCulturefitEmbedding.company_id == data.company_id
+        ).one_or_none()
+        if culture_row is None:
+            culture_row = CompanyCulturefitEmbedding(company_id=data.company_id)
+            db.add(culture_row)
+        culture_row.company_name = None
+        culture_row.original_text = culture_text
+        culture_row.embedding = culture_embedding
+
+    db.commit()
+
+    response_event = JDAnalysisCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.JD_ANALYSIS_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=JDAnalysisCompletedData(
+            jd_id=data.jd_id,
+            company_id=data.company_id,
+            original_text=original_text,
+            embedding=embedding.tolist(),
+        ),
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+async def handle_applicant_analysis(
+    request_event: ApplicantAnalysisRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    profile = _get_profile_or_retry(db, data.applicant_id)
+
+    turns = _essay_turns(profile.essays, fallback_text=profile.original_text)
+    user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
+
+    response_event = ApplicantAnalysisCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.APPLICANT_ANALYSIS_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=ApplicantAnalysisCompletedData(
+            applicant_id=data.applicant_id,
+            skill_tags=skill_tags or user_provided_tags,
+            job="DEVELOPER",
+            role=_infer_role(profile.original_text),
+        ),
+    )
+    db.commit()
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+async def handle_matching(
+    request_event: MatchingRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    jd_embedding = db.query(CompanyEmbedding).filter(
+        CompanyEmbedding.jd_id == data.jd_id
+    ).one_or_none()
+    if jd_embedding is None:
+        raise RuntimeError(f"JD analysis is not ready. jd_id={data.jd_id}")
+
+    matcher = SoftMatch(
+        company_id=data.company_id,
+        RV=jd_embedding,
+        jd_skills=data.required_skills,
+        db=db,
+    )
+    keyword_results = matcher.keyword_skill_fit()
+    vector_results = matcher.vector_skill_fit()
+    rrf_results = matcher.reciprocal_rank_fusion(
+        [keyword_results, keyword_results, keyword_results, keyword_results, vector_results]
+    )
+    skillfit_top_ids = [user_id for user_id, _ in rrf_results]
+    skillfit_scores = dict(rrf_results)
+    culturefit_scores = matcher.vector_culture_fit(skillfit_top_ids) or {}
+    softmatch_scores = matcher.calculate_final_ranking(skillfit_scores, culturefit_scores)
+
+    hard_filter = HardFilter(softmatch_scores, data.requirements, db)
+    final_scores = hard_filter.run()
+
+    matches = [
+        MatchResultItem(
+            applicant_id=candidate["user_id"],
+            skill_score=skillfit_scores.get(candidate["user_id"], 0.0),
+            culture_score=culturefit_scores.get(candidate["user_id"], 0.0),
+            final_score=candidate["score"],
+            reason=candidate["reason"],
+        )
+        for candidate in final_scores
+    ]
+
+    response_event = MatchingCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.MATCHING_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=MatchingCompletedData(
+            jd_id=data.jd_id,
+            matches=matches,
+        ),
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+async def handle_interview_question(
+    request_event: InterviewQuestionRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    session_id = str(data.interview_session_id)
+    saved_question = db.query(InterviewQuestion).filter(
+        InterviewQuestion.interview_session_id == session_id,
+        InterviewQuestion.sequence == data.sequence,
+    ).one_or_none()
+
+    if saved_question is None:
+        next_code, question = await _generate_interview_question(request_event, db)
+        saved_question = InterviewQuestion(
+            interview_session_id=session_id,
+            applicant_id=data.applicant_id,
+            sequence=data.sequence,
+            question_code=next_code,
+            question=question,
+            request_event_id=request_event.event_id,
+        )
+        db.add(saved_question)
+        db.commit()
+
     response_event = InterviewQuestionGeneratedEvent(
-        event_id=f"RES-{uuid.uuid4()}",
-        event_type="INTERVIEW_QUESTION_GENERATED",
-        correlation_id=request_event.event_id, # 요청 ID를 correlation_id에 삽입!
-        occurred_at=datetime.utcnow(),
+        event_id=_new_event_id(),
+        event_type=EventType.INTERVIEW_QUESTION_GENERATED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
         data=InterviewQuestionGeneratedData(
+            applicant_id=saved_question.applicant_id,
+            interview_session_id=saved_question.interview_session_id,
+            next_question_code=saved_question.question_code,
+            sequence=saved_question.sequence,
+            question=saved_question.question,
+        ),
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+async def handle_transcript_save(
+    request_event: InterviewTranscriptSaveRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    profile = _get_profile_or_retry(db, data.applicant_id)
+    skill_interview = _to_interview_data(data.skill_interview.turns)
+    culture_interview = _to_interview_data(data.culture_interview.turns)
+    essays = _essay_models(profile.essays)
+
+    skill_task = asyncio.to_thread(
+        calculate_skill_embedding,
+        _experience_text(profile.experiences),
+        essays,
+        skill_interview,
+    )
+    culture_task = calculate_culture_embedding(culture_interview)
+    (skill_text, skill_vector), (culture_text, culture_vector, _culture_result) = await asyncio.gather(
+        skill_task,
+        culture_task,
+    )
+
+    transcript = db.query(InterviewTranscript).filter(
+        InterviewTranscript.interview_session_id == data.interview_session_id
+    ).one_or_none()
+    if transcript is None:
+        transcript = InterviewTranscript(
+            interview_session_id=data.interview_session_id,
+            applicant_id=data.applicant_id,
+        )
+        db.add(transcript)
+
+    transcript.skill_interview = skill_interview.model_dump()
+    transcript.culture_interview = culture_interview.model_dump()
+
+    _upsert_user_embedding_record(
+        db=db,
+        user_id=data.applicant_id,
+        user_name=profile.applicant_name,
+        education=_education_text(profile.educations),
+        experiences=_experience_text(profile.experiences),
+        certifications=", ".join(profile.certifications),
+        original_text=skill_text,
+        embedding=skill_vector,
+    )
+    _upsert_user_culture_record(
+        db=db,
+        user_id=data.applicant_id,
+        user_name=profile.applicant_name,
+        original_text=culture_text,
+        embedding=culture_vector,
+    )
+    db.commit()
+
+    response_event = InterviewTranscriptSavedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.INTERVIEW_TRANSCRIPT_SAVED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=InterviewTranscriptSavedData(
             applicant_id=data.applicant_id,
             interview_session_id=data.interview_session_id,
-            next_question_code=next_code,
-            sequence=data.sequence,
-            question=generated_question
-        )
+            saved=True,
+        ),
     )
-    
-    # 5. RabbitMQ로 발행
-    await publish_event(channel, response_event, routing_key="interview.question.generated")
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+async def handle_interview_report(
+    request_event: InterviewReportRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    data = request_event.data
+    existing_report = db.query(InterviewReport).filter(
+        InterviewReport.interview_session_id == data.interview_session_id
+    ).one_or_none()
+
+    if existing_report is None:
+        transcript = db.query(InterviewTranscript).filter(
+            InterviewTranscript.interview_session_id == data.interview_session_id
+        ).one_or_none()
+        if transcript is None:
+            raise RuntimeError(
+                f"Transcript is not ready. interview_session_id={data.interview_session_id}"
+            )
+
+        profile = _get_profile_or_retry(db, data.applicant_id)
+        skill_interview = _to_interview_data_from_dict(transcript.skill_interview)
+        user_provided_tags, skill_tags = await _extract_and_store_skill_tags(
+            db,
+            data.applicant_id,
+            skill_interview.turns,
+        )
+        evaluation_report = await eval_service.run(skill_interview)
+        evaluation = evaluation_report.model_dump()
+
+        existing_report = InterviewReport(
+            interview_session_id=data.interview_session_id,
+            applicant_id=data.applicant_id,
+            applicant_name=profile.applicant_name,
+            skill_tags=skill_tags,
+            user_provided_tags=user_provided_tags,
+            evaluation=evaluation,
+            request_event_id=request_event.event_id,
+        )
+        db.add(existing_report)
+        db.commit()
+
+    response_event = InterviewReportCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.INTERVIEW_REPORT_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=InterviewReportCompletedData(
+            applicant_id=existing_report.applicant_id,
+            interview_session_id=existing_report.interview_session_id,
+            applicant_name=existing_report.applicant_name or "",
+            skill_tags=existing_report.skill_tags,
+            user_provided_tags=existing_report.user_provided_tags,
+            evaluation=existing_report.evaluation,
+        ),
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+def _new_event_id() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _routing_key(event_type: EventType) -> str:
+    return event_type.value.lower().replace("_", ".")
+
+
+def _get_profile_or_retry(db: Session, applicant_id: int) -> ApplicantProfile:
+    profile = db.query(ApplicantProfile).filter(
+        ApplicantProfile.applicant_id == applicant_id
+    ).one_or_none()
+    if profile is None:
+        raise RuntimeError(f"Applicant profile is not synced. applicant_id={applicant_id}")
+    return profile
+
+
+def _education_text(educations: list[dict]) -> str:
+    return "\n".join(
+        " ".join(
+            str(value)
+            for value in [
+                item.get("education_level"),
+                item.get("school_name"),
+                item.get("major"),
+                item.get("graduation_status"),
+            ]
+            if value
+        )
+        for item in educations
+    )
+
+
+def _experience_text(experiences: list[dict]) -> str:
+    return "\n".join(
+        " ".join(
+            str(value)
+            for value in [
+                item.get("experience_name"),
+                item.get("position_title"),
+                item.get("employment_type"),
+                item.get("start_date"),
+                item.get("end_date"),
+                item.get("responsibilities"),
+            ]
+            if value
+        )
+        for item in experiences
+    )
+
+
+def _essay_text(essays: list[dict]) -> str:
+    return "\n".join(
+        f"Q: {item.get('question', '')}\nA: {item.get('answer', '')}"
+        for item in essays
+    )
+
+
+def _build_profile_text(
+    educations: list[dict],
+    experiences: list[dict],
+    certifications: list[str],
+    essays: list[dict],
+) -> str:
+    return "\n\n".join(
+        part
+        for part in [
+            _education_text(educations),
+            _experience_text(experiences),
+            ", ".join(certifications),
+            _essay_text(essays),
+        ]
+        if part
+    )
+
+
+def _company_culture_text(company_culture: str, work_style: dict) -> str:
+    work_style_text = "\n".join(f"{key}: {value}" for key, value in work_style.items() if value)
+    return "\n".join(part for part in [company_culture, work_style_text] if part)
+
+
+async def _upsert_user_profile_embedding(
+    db: Session,
+    user_id: int,
+    user_name: str,
+    education: str,
+    experiences: str,
+    certifications: str,
+    original_text: str,
+):
+    embedding = await asyncio.to_thread(
+        Embedding.model.encode,
+        original_text or f"{user_name} profile",
+        convert_to_numpy=True,
+    )
+    _upsert_user_embedding_record(
+        db=db,
+        user_id=user_id,
+        user_name=user_name,
+        education=education,
+        experiences=experiences,
+        certifications=certifications,
+        original_text=original_text,
+        embedding=embedding.tolist(),
+    )
+
+
+def _upsert_user_embedding_record(
+    db: Session,
+    user_id: int,
+    user_name: str | None,
+    education: str | None,
+    experiences: str | None,
+    certifications: str | None,
+    original_text: str,
+    embedding: list[float],
+):
+    row = db.query(UserEmbedding).filter(UserEmbedding.user_id == user_id).first()
+    if row is None:
+        row = UserEmbedding(user_id=user_id)
+        db.add(row)
+
+    row.user_name = user_name
+    row.education = education
+    row.experiences = experiences
+    row.certifications = certifications
+    row.original_text = original_text
+    row.embedding = embedding
+
+
+def _upsert_user_culture_record(
+    db: Session,
+    user_id: int,
+    user_name: str | None,
+    original_text: str,
+    embedding: list[float],
+):
+    row = db.query(UserCulturefitEmbedding).filter(
+        UserCulturefitEmbedding.user_id == user_id
+    ).first()
+    if row is None:
+        row = UserCulturefitEmbedding(user_id=user_id)
+        db.add(row)
+
+    row.user_name = user_name
+    row.original_text = original_text
+    row.embedding = embedding
+
+
+def _essay_turns(essays: list[dict], fallback_text: str | None = None) -> list[Turn]:
+    turns = [
+        Turn(question=item.get("question", ""), answer=item.get("answer", ""))
+        for item in essays
+        if item.get("question") or item.get("answer")
+    ]
+    if not turns and fallback_text:
+        turns.append(Turn(question="지원자 프로필을 요약해 주세요.", answer=fallback_text))
+    return turns
+
+
+def _essay_models(essays: list[dict]) -> list[Essay]:
+    return [
+        Essay(question=item.get("question", ""), answer=item.get("answer", ""))
+        for item in essays
+        if item.get("question") or item.get("answer")
+    ]
+
+
+def _to_interview_data(turns: Iterable) -> InterviewData:
+    return InterviewData(
+        turns=[
+            Turn(question=turn.question, answer=turn.answer)
+            for turn in turns
+        ]
+    )
+
+
+def _to_interview_data_from_dict(data: dict) -> InterviewData:
+    return InterviewData(
+        turns=[
+            Turn(question=turn.get("question", ""), answer=turn.get("answer", ""))
+            for turn in data.get("turns", [])
+        ]
+    )
+
+
+async def _extract_and_store_skill_tags(
+    db: Session,
+    user_id: int,
+    turns: Iterable[Turn],
+) -> tuple[list[str], list[str]]:
+    user_provided_tags: list[str] = []
+    skill_tags: list[str] = []
+
+    for turn in turns:
+        keywords = await asyncio.to_thread(
+            SkillKeywordExtractionModule.forward,
+            question=turn.question,
+            answer=turn.answer,
+        )
+        canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
+        user_provided_tags.extend(canonical_tags)
+        skill_tags.extend(searchable_index_tags)
+
+    user_provided_tags = _dedupe(user_provided_tags)
+    skill_tags = _dedupe(skill_tags)
+    _upsert_skill_tags(db, user_id, skill_tags)
+    return user_provided_tags, skill_tags
+
+
+def _upsert_skill_tags(db: Session, user_id: int, skill_tags: list[str]):
+    if not skill_tags:
+        return
+
+    existing_tags = set(
+        db.query(UserSkillKeyword.skill_tag)
+        .filter(UserSkillKeyword.user_id == user_id)
+        .all()
+    )
+    existing_tags = {tag for (tag,) in existing_tags}
+    db.add_all([
+        UserSkillKeyword(user_id=user_id, skill_tag=tag)
+        for tag in skill_tags
+        if tag not in existing_tags
+    ])
+
+
+def _dedupe(values: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(values))
+
+
+def _infer_role(profile_text: str | None) -> str:
+    text = (profile_text or "").lower()
+    if "backend" in text or "spring" in text or "java" in text or "백엔드" in text:
+        return "BACKEND"
+    if "frontend" in text or "react" in text or "프론트" in text:
+        return "FRONTEND"
+    if "data" in text or "데이터" in text or "machine learning" in text:
+        return "DATA"
+    return "UNKNOWN"
+
+
+async def _generate_interview_question(
+    request_event: InterviewQuestionRequestedEvent,
+    db: Session,
+) -> tuple[str, str]:
+    data = request_event.data
+    profile = _get_profile_or_retry(db, data.applicant_id)
+    essays = _essay_text(profile.essays) or profile.original_text or ""
+    history = _last_interview_text(data.last_interview)
+
+    next_state = state_for_next_question(data.last_question_code)
+    next_code = question_code_for_state(next_state)
+    question_manager = InterviewQuestionManager(
+        db=db,
+        session_id=0,
+        job=data.job,
+        essays=essays,
+        role=data.role,
+        name=data.applicant_name,
+        user_id=data.applicant_id,
+    )
+    question = await question_manager.generate_question_by_state(next_state, history)
+    return next_code, question
+
+
+def _last_interview_text(last_interview) -> str:
+    if last_interview is None:
+        return ""
+
+    parts = []
+    if last_interview.question:
+        parts.append(f"Q: {last_interview.question}")
+    if last_interview.answer:
+        parts.append(f"A: {last_interview.answer}")
+    return "\n".join(parts)
+

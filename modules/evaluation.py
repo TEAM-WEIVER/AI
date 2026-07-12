@@ -92,7 +92,7 @@ class EvalModule:
                 evidence_quotes=data["evidence_quotes"]
             )            
 
-        overall = sum(all_criteria_averages) / len(all_criteria_averages)
+        overall = sum(all_criteria_averages) / len(all_criteria_averages) if all_criteria_averages else 0.0
 
         return FinalReport(
             criteria_summary=summary_dict,

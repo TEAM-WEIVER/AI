@@ -1,6 +1,5 @@
-from datetime import datetime
 from enum import Enum
-from typing import Generic, TypeVar, Optional, Annotated, Union, List, Dict, Any 
+from typing import Generic, TypeVar, Optional, Annotated, Union, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, AwareDatetime, UUID4, TypeAdapter
 
 # 페이로드 제네릭 타입
@@ -63,7 +62,7 @@ class ApplicantProfileChangedData(BaseModel):
     essay: list[EssayItem]
 
 class ApplicantProfileChangedEvent(EventEnvelope[ApplicantProfileChangedData]):
-    event_type: EventType["APPLICANT_PROFILE_CHANGED"]
+    event_type: Literal[EventType.APPLICANT_PROFILE_CHANGED]
 
 # Response Data (AI -> Spring)
 class ApplicantProfileSyncCompletedData(BaseModel):
@@ -71,13 +70,13 @@ class ApplicantProfileSyncCompletedData(BaseModel):
     synced: bool
 
 class ApplicantProfileSyncCompletedEvent(EventEnvelope[ApplicantProfileSyncCompletedData]):
-    event_type: EventType["APPLICANT_PROFILE_SYNC_COMPLETED"]
+    event_type: Literal[EventType.APPLICANT_PROFILE_SYNC_COMPLETED]
 
 class ApplicantAnalysisRequestedData(BaseModel):
     applicant_id: int
 
 class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
-    event_type: EventType["APPLICANT_ANALYSIS_REQUESTED"]
+    event_type: Literal[EventType.APPLICANT_ANALYSIS_REQUESTED]
 
 class ApplicantAnalysisCompletedData(BaseModel):
     applicant_id: int
@@ -86,7 +85,7 @@ class ApplicantAnalysisCompletedData(BaseModel):
     role: str
 
 class ApplicantAnalysisCompletedEvent(EventEnvelope[ApplicantAnalysisCompletedData]):
-    event_type: EventType["APPLICANT_ANALYSIS_COMPLETED"]
+    event_type: Literal[EventType.APPLICANT_ANALYSIS_COMPLETED]
 
 # endregion
 
@@ -108,7 +107,7 @@ class InterviewQuestionRequestedData(BaseModel):
     last_interview: LastInterview
 
 class InterviewQuestionRequestedEvent(EventEnvelope[InterviewQuestionRequestedData]):
-    event_type: EventType["INTERVIEW_QUESTION_REQUESTED"]
+    event_type: Literal[EventType.INTERVIEW_QUESTION_REQUESTED]
 
 # Response Data (AI -> Spring)
 class InterviewQuestionGeneratedData(BaseModel):
@@ -119,20 +118,27 @@ class InterviewQuestionGeneratedData(BaseModel):
     question: str
 
 class InterviewQuestionGeneratedEvent(EventEnvelope[InterviewQuestionGeneratedData]):
-    event_type: EventType["INTERVIEW_QUESTION_GENERATED"]
+    event_type: Literal[EventType.INTERVIEW_QUESTION_GENERATED]
 
 # endregion
 
 # region 면접 결과 저장 및 평가
 
+class InterviewTurn(BaseModel):
+    question: str
+    answer: str
+
+class InterviewDataPayload(BaseModel):
+    turns: List[InterviewTurn]
+
 class InterviewTranscriptSaveRequestedData(BaseModel):
     applicant_id: int
     interview_session_id: str
-    skill_interview: Dict[str, List[Dict[str, str]]] # {"turns": [{"question": "...", "answer": "..."}]}
-    culture_interview: Dict[str, List[Dict[str, str]]]
+    skill_interview: InterviewDataPayload
+    culture_interview: InterviewDataPayload
 
 class InterviewTranscriptSaveRequestedEvent(EventEnvelope[InterviewTranscriptSaveRequestedData]):
-    event_type: EventType["INTERVIEW_TRANSCRIPT_SAVE_REQUESTED"]
+    event_type: Literal[EventType.INTERVIEW_TRANSCRIPT_SAVE_REQUESTED]
 
 class InterviewTranscriptSavedData(BaseModel):
     applicant_id: int
@@ -140,24 +146,25 @@ class InterviewTranscriptSavedData(BaseModel):
     saved: bool
 
 class InterviewTranscriptSavedEvent(EventEnvelope[InterviewTranscriptSavedData]):
-    event_type: EventType["INTERVIEW_TRANSCRIPT_SAVED"]
+    event_type: Literal[EventType.INTERVIEW_TRANSCRIPT_SAVED]
 
 class InterviewReportRequestedData(BaseModel):
     applicant_id: int
     interview_session_id: str
 
 class InterviewReportRequestedEvent(EventEnvelope[InterviewReportRequestedData]):
-    event_type: EventType["INTERVIEW_REPORT_REQUESTED"]
+    event_type: Literal[EventType.INTERVIEW_REPORT_REQUESTED]
 
 class InterviewReportCompletedData(BaseModel):
     applicant_id: int
+    interview_session_id: str
     applicant_name: str
     skill_tags: List[str]
     user_provided_tags: List[str]
     evaluation: Dict[str, Any] # criteria_summary, overall_score 등 복잡한 구조
 
 class InterviewReportCompletedEvent(EventEnvelope[InterviewReportCompletedData]):
-    event_type: EventType["INTERVIEW_REPORT_COMPLETED"]
+    event_type: Literal[EventType.INTERVIEW_REPORT_COMPLETED]
 
 # endregion
 
@@ -184,7 +191,7 @@ class JDAnalysisRequestedData(BaseModel):
     work_style: WorkStyle
 
 class JDAnalysisRequestedEvent(EventEnvelope[JDAnalysisRequestedData]):
-    event_type: EventType["JD_ANALYSIS_REQUESTED"]
+    event_type: Literal[EventType.JD_ANALYSIS_REQUESTED]
 
 # Response Data (AI -> Spring)
 class JDAnalysisCompletedData(BaseModel):
@@ -194,7 +201,7 @@ class JDAnalysisCompletedData(BaseModel):
     embedding: list[float]
 
 class JDAnalysisCompletedEvent(EventEnvelope[JDAnalysisCompletedData]):
-    event_type: EventType["JD_ANALYSIS_COMPLETED"]
+    event_type: Literal[EventType.JD_ANALYSIS_COMPLETED]
 
 # endregion
 
@@ -209,7 +216,7 @@ class MatchingRequestedData(BaseModel):
     trait_priorities: List[Dict[str, Any]]
 
 class MatchingRequestedEvent(EventEnvelope[MatchingRequestedData]):
-    event_type: EventType["MATCHING_REQUESTED"]
+    event_type: Literal[EventType.MATCHING_REQUESTED]
 
 class MatchResultItem(BaseModel):
     applicant_id: int
@@ -223,7 +230,7 @@ class MatchingCompletedData(BaseModel):
     matches: List[MatchResultItem]
 
 class MatchingCompletedEvent(EventEnvelope[MatchingCompletedData]):
-    event_type: EventType["MATCHING_COMPLETED"]
+    event_type: Literal[EventType.MATCHING_COMPLETED]
 
 # endregion
 

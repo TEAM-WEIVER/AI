@@ -3,6 +3,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 import aio_pika
+from database import Base, engine, SessionLocal
+import models.database  # noqa: F401 - register SQLAlchemy models before create_all
 from mq.queue import (
     RABBITMQ_URL, EXCHANGE_NAME, DLX_NAME, 
     AI_QUEUE_NAME, AI_DLQ_NAME, BINDING_KEYS
@@ -11,6 +13,8 @@ from mq.consumer import process_message
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+
     # 1. 커넥션 및 인프라 선언
     connection = await aio_pika.connect_robust(RABBITMQ_URL)
     channel = await connection.channel(publisher_confirms=True)
@@ -36,7 +40,7 @@ async def lifespan(app: FastAPI):
     # 2. 백그라운드 Consumer Task 시작
     # process_message를 콜백으로 등록하여 메시지가 큐에 들어올 때마다 실행되게 함
     consumer_task = asyncio.create_task(
-        queue.consume(lambda msg: process_message(msg, channel))
+        queue.consume(lambda msg: process_message(msg, channel, SessionLocal))
     )
     
     yield # FastAPI 서버 구동

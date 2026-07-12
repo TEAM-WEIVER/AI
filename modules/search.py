@@ -103,9 +103,10 @@ class SoftMatch:
     def calculate_final_ranking(
         self,
         skillfit_scores: dict[int, float],
-        culturefit_scores: dict[int, float]
+        culturefit_scores: dict[int, float] | None
     ) -> list[tuple[int, float]]:
 
+        culturefit_scores = culturefit_scores or {}
         final_scores = {}
         
         for user_id in skillfit_scores.keys():
