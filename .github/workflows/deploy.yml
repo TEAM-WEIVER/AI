@@ -35,7 +35,10 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: ddcdi/weiver-ai:latest
+          no-cache: true
+          tags: |
+            ddcdi/weiver-ai:latest
+            ddcdi/weiver-ai:${{ github.sha }}
 
       # 5. EC2 접속 후 최신 이미지 pull & 컨테이너 재실행
       - name: Deploy to EC2
@@ -54,8 +57,12 @@ jobs:
             # docker-compose.yml의 weiver-ai 서비스가 사용하는 최신 이미지 pull
             sudo docker compose pull weiver-ai
 
-            # 의존 서비스는 건드리지 않고 weiver-ai 서비스만 재생성
-            sudo docker compose up -d --no-deps weiver-ai
+            # 의존 서비스는 건드리지 않고 weiver-ai 서비스만 최신 이미지로 강제 재생성
+            sudo docker compose up -d --no-deps --force-recreate --pull always weiver-ai
+
+            # 실제 올라간 이미지 확인
+            sudo docker compose ps weiver-ai
+            sudo docker inspect --format='{{.Image}} {{.Config.Image}}' "$(sudo docker compose ps -q weiver-ai)"
 
             # 사용하지 않는 dangling image 정리
             sudo docker image prune -f
