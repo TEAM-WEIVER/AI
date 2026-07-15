@@ -125,15 +125,11 @@ async def handle_profile_sync(
     profile.experiences = experiences
     profile.certifications = certifications
     profile.essays = essays
-    profile.original_text = profile_text
 
     await _upsert_user_profile_embedding(
         db=db,
         user_id=data.applicant_id,
         user_name=data.applicant_name,
-        education=_education_text(educations),
-        experiences=_experience_text(experiences),
-        certifications=", ".join(certifications),
         original_text=profile_text,
     )
     db.commit()
@@ -229,8 +225,9 @@ async def handle_applicant_analysis(
 ):
     data = request_event.data
     profile = _get_profile_or_retry(db, data.applicant_id)
+    profile_text = _profile_text(profile)
 
-    turns = _essay_turns(profile.essays, fallback_text=profile.original_text)
+    turns = _essay_turns(profile.essays, fallback_text=profile_text)
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
     response_event = ApplicantAnalysisCompletedEvent(
@@ -242,7 +239,7 @@ async def handle_applicant_analysis(
             applicant_id=data.applicant_id,
             skill_tags=skill_tags or user_provided_tags,
             job="DEVELOPER",
-            role=_infer_role(profile.original_text),
+            role=_infer_role(profile_text),
         ),
     )
     db.commit()
@@ -385,11 +382,9 @@ async def handle_transcript_save(
         db=db,
         user_id=data.applicant_id,
         user_name=profile.applicant_name,
-        education=_education_text(profile.educations),
-        experiences=_experience_text(profile.experiences),
-        certifications=", ".join(profile.certifications),
         original_text=skill_text,
         embedding=skill_vector,
+        category="skill",
     )
     _upsert_user_culture_record(
         db=db,
@@ -520,6 +515,7 @@ def _education_text(educations: list[dict]) -> str:
         " ".join(
             str(value)
             for value in [
+                item.get("text"),
                 item.get("education_level"),
                 item.get("school_name"),
                 item.get("major"),
@@ -536,6 +532,7 @@ def _experience_text(experiences: list[dict]) -> str:
         " ".join(
             str(value)
             for value in [
+                item.get("text"),
                 item.get("experience_name"),
                 item.get("position_title"),
                 item.get("employment_type"),
@@ -574,6 +571,15 @@ def _build_profile_text(
     )
 
 
+def _profile_text(profile: ApplicantProfile) -> str:
+    return _build_profile_text(
+        profile.educations or [],
+        profile.experiences or [],
+        profile.certifications or [],
+        profile.essays or [],
+    )
+
+
 def _company_culture_text(company_culture: str, work_style: dict) -> str:
     work_style_text = "\n".join(f"{key}: {value}" for key, value in work_style.items() if value)
     return "\n".join(part for part in [company_culture, work_style_text] if part)
@@ -583,9 +589,6 @@ async def _upsert_user_profile_embedding(
     db: Session,
     user_id: int,
     user_name: str,
-    education: str,
-    experiences: str,
-    certifications: str,
     original_text: str,
 ):
     embedding = await asyncio.to_thread(
@@ -597,11 +600,9 @@ async def _upsert_user_profile_embedding(
         db=db,
         user_id=user_id,
         user_name=user_name,
-        education=education,
-        experiences=experiences,
-        certifications=certifications,
         original_text=original_text,
         embedding=embedding.tolist(),
+        category="profile",
     )
 
 
@@ -609,23 +610,22 @@ def _upsert_user_embedding_record(
     db: Session,
     user_id: int,
     user_name: str | None,
-    education: str | None,
-    experiences: str | None,
-    certifications: str | None,
     original_text: str,
     embedding: list[float],
+    category: str,
 ):
-    row = db.query(UserEmbedding).filter(UserEmbedding.user_id == user_id).first()
+    row = db.query(UserEmbedding).filter(
+        UserEmbedding.user_id == user_id,
+        UserEmbedding.category == category,
+    ).first()
     if row is None:
-        row = UserEmbedding(user_id=user_id)
+        row = UserEmbedding(user_id=user_id, category=category)
         db.add(row)
 
     row.user_name = user_name
-    row.education = education
-    row.experiences = experiences
-    row.certifications = certifications
     row.original_text = original_text
     row.embedding = embedding
+    row.category = category
 
 
 def _upsert_user_culture_record(
@@ -746,7 +746,7 @@ async def _generate_interview_question(
 ) -> tuple[str, str]:
     data = request_event.data
     profile = _get_profile_or_retry(db, data.applicant_id)
-    essays = _essay_text(profile.essays) or profile.original_text or ""
+    essays = _essay_text(profile.essays) or _profile_text(profile)
     history = _last_interview_text(data.last_interview)
 
     next_state = state_for_next_question(data.last_question_code)

@@ -38,6 +38,7 @@ def insert_embedding(data: UserEmbeddingCreate, db: Session = Depends(get_db)):
             user_name=data.user_name,
             original_text=text,
             embedding=emb.tolist(),
+            category=cat,
         )
         embeddings_list.append(db_embedding)
 
@@ -101,7 +102,7 @@ def test_match(req:MatchRequest, db: Session = Depends(get_db)):
         )
     SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
     results = SM.run()
-    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
+    HF = HardFilter(results, "", db)
     final_results = HF.run()
     return final_results
 
@@ -132,6 +133,7 @@ def insert_user_skillfit_embedding(req: UserSkillfitEmbeddingCreate, db: Session
         user_name=req.user_name,
         original_text=master_text,
         embedding=representative_vector.tolist(),
+        category="skill",
     )
     db.add(db_embedding)
     db.commit()

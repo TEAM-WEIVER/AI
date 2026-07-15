@@ -137,11 +137,9 @@ async def insert_interview_result(req: InsertInterviewResultRequest, db: Session
         skill_db_entry = UserEmbedding(
             user_id=req.user_profile.user_id,
             user_name=req.user_name,
-            education=req.user_profile.education,
-            experiences=req.user_profile.experiences,
-            certifications=req.user_profile.certifications,
             original_text=skill_text,
             embedding=skill_vector,
+            category="skill",
         )
         db.add(skill_db_entry)
 

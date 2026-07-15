@@ -2,7 +2,7 @@ import dspy
 from sqlalchemy.orm import Session
 
 from signatures.hardfilter import hardFilterSignature
-from models.database import UserEmbedding
+from models.database import ApplicantProfile
 from models.hardfilter import HardFilteringResult
 
 class HardFilter:
@@ -14,21 +14,21 @@ class HardFilter:
         self.db = db
         
     def check(self,user_id: int) -> tuple[bool, str]:
-        user_profile = self.db.query(UserEmbedding) \
-            .filter(UserEmbedding.user_id == user_id) \
-            .with_entities(UserEmbedding.education,
-                           UserEmbedding.experiences,
-                           UserEmbedding.certifications) \
-            .first()
-
         if self.requirements == "" or self.requirements is None:
             return True, "자격조건 없음"
+
+        user_profile = self.db.query(ApplicantProfile) \
+            .filter(ApplicantProfile.applicant_id == user_id) \
+            .first()
+
+        if user_profile is None:
+            return False, "지원자 프로필 없음"
         
         response = HardFilter.extractor(
             requirements=self.requirements,
-            education=user_profile.education,
-            experiences=user_profile.experiences,
-            certifications=user_profile.certifications
+            education=self._education_text(user_profile.educations),
+            experiences=self._experience_text(user_profile.experiences),
+            certifications=", ".join(user_profile.certifications or [])
         )
         return response.is_match, response.reason
     
@@ -45,3 +45,38 @@ class HardFilter:
                 })
         return results
 
+    @staticmethod
+    def _education_text(educations: list[dict] | None) -> str:
+        return "\n".join(
+            " ".join(
+                str(value)
+                for value in [
+                    item.get("text"),
+                    item.get("education_level"),
+                    item.get("school_name"),
+                    item.get("major"),
+                    item.get("graduation_status"),
+                ]
+                if value
+            )
+            for item in (educations or [])
+        )
+
+    @staticmethod
+    def _experience_text(experiences: list[dict] | None) -> str:
+        return "\n".join(
+            " ".join(
+                str(value)
+                for value in [
+                    item.get("text"),
+                    item.get("experience_name"),
+                    item.get("position_title"),
+                    item.get("employment_type"),
+                    item.get("start_date"),
+                    item.get("end_date"),
+                    item.get("responsibilities"),
+                ]
+                if value
+            )
+            for item in (experiences or [])
+        )

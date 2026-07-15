@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 import re
 from sqlalchemy import select
 
-from models.database import UserEmbedding, UserCulturefitEmbedding
+from models.database import ApplicantProfile, UserEmbedding, UserCulturefitEmbedding
 from models.debug_sehemas import InsertInterviewResultRequest
 from services.dynamoDB import *
 from services.worker import *
@@ -69,8 +69,10 @@ def insert_culture_interview_result(interview_id: str, req:InsertInterviewResult
         # 문자열을 정수(int)로 변환합니다.
         user_id = int(number_str)
     
-    stmt = select(UserEmbedding.user_name, UserEmbedding.experiences).where(UserEmbedding.user_id == user_id)
-    user_name, experiences = db.execute(stmt).one_or_none()
+    stmt = select(ApplicantProfile).where(ApplicantProfile.applicant_id == user_id)
+    profile = db.execute(stmt).scalar_one_or_none()
+    user_name = profile.applicant_name if profile else None
+    experiences = _experience_text(profile.experiences if profile else [])
 
     skill_text, skill_vector = calculate_skill_embedding(experiences,req.essays,skill_interview)
 
@@ -89,3 +91,22 @@ def insert_culture_interview_result(interview_id: str, req:InsertInterviewResult
         "user_id": req.user_profile.user_id,
         "user_name": req.user_name
     }
+
+
+def _experience_text(experiences: list[dict]) -> str:
+    return "\n".join(
+        " ".join(
+            str(value)
+            for value in [
+                item.get("text"),
+                item.get("experience_name"),
+                item.get("position_title"),
+                item.get("employment_type"),
+                item.get("start_date"),
+                item.get("end_date"),
+                item.get("responsibilities"),
+            ]
+            if value
+        )
+        for item in experiences
+    )

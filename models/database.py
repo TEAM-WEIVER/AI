@@ -9,12 +9,10 @@ class UserEmbedding(Base):
 
     embedding_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     user_id = Column(Integer, nullable=False, index=True)
-    user_name = Column(String, nullable=True)
-    education = Column(Text)
-    experiences = Column(Text)
-    certifications = Column(Text)
+    user_name = Column(String(50), nullable=True)
     original_text = Column(Text, nullable=True)
     embedding = Column(Vector(768), nullable=False) 
+    category = Column(String(255), nullable=True)
 
 class CompanyEmbedding(Base):
     __tablename__ = "company_embeddings"
@@ -78,21 +76,15 @@ class UserSkillKeyword(Base):
     skill_tag = Column(String, nullable=False, index=True)
 
 class ApplicantProfile(Base):
-    __tablename__ = "applicant_profiles"
-    __table_args__ = (
-        UniqueConstraint("applicant_id", name="uq_applicant_profile"),
-    )
+    __tablename__ = "user_essays"
 
-    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    applicant_id = Column(Integer, nullable=False, index=True)
-    applicant_name = Column(String, nullable=True)
+    applicant_id = Column(Integer, primary_key=True, index=True)
+    applicant_name = Column(String(50), nullable=True)
     educations = Column(JSONB, nullable=False, default=list)
     experiences = Column(JSONB, nullable=False, default=list)
     certifications = Column(JSONB, nullable=False, default=list)
     essays = Column(JSONB, nullable=False, default=list)
-    original_text = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 class InterviewQuestion(Base):
     __tablename__ = "interview_questions"

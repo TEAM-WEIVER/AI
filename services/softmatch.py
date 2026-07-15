@@ -25,8 +25,13 @@ def make_RV(db: Session, user_id: int) -> np.ndarray:
 
     for emb in user_embeddings:
         weight = CATEGORY_WEIGHTS.get(emb.category)
-        weighted_vectors.append(emb.embedding * weight)
+        if weight is None:
+            continue
+        weighted_vectors.append(np.array(emb.embedding, dtype=np.float32) * weight)
         total_weight += weight
+
+    if total_weight == 0.0:
+        return None
 
     representative_vector = np.sum(weighted_vectors, axis=0) / total_weight
 
@@ -82,6 +87,6 @@ def match(req:UserProfile, db: Session)->MatchResponse:
 
     SM = SoftMatch(user_id=req.user_id, RV=RV, db=db)
     results = SM.run()
-    HF = HardFilter(results, req.education, req.experiences, req.certifications, db)
+    HF = HardFilter(results, "", db)
     final_results = HF.run()
     return final_results

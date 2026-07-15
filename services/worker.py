@@ -6,7 +6,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from models.schemas import Essay, InterviewData, UserProfile
 from models.extract import ExtractionCultureResult
-from models.database import UserEmbedding, UserSkillKeyword
+from models.database import ApplicantProfile, UserEmbedding, UserSkillKeyword
 from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
 from modules.embedding import Embedding
 from modules.normalize import normalize
@@ -80,40 +80,81 @@ def insert_user_resume(user_profile: UserProfile, user_name: str, db: Session):
         if part
     ) or f"{user_name} profile"
     embedding = Embedding.model.encode(original_text, convert_to_numpy=True).tolist()
+
+    profile = ApplicantProfile(
+        applicant_id=user_profile.user_id,
+        applicant_name=user_name,
+        educations=_json_text_items(user_profile.education),
+        experiences=_json_text_items(user_profile.experiences),
+        certifications=_string_list(user_profile.certifications),
+        essays=[],
+    )
+    db.add(profile)
+
     db_embedding = UserEmbedding(
         user_id=user_profile.user_id,
         user_name=user_name,
-        education=user_profile.education,
-        experiences=user_profile.experiences,
-        certifications=user_profile.certifications,
         original_text=original_text,
         embedding=embedding,
+        category="profile",
     )
     db.add(db_embedding)
     db.commit()
     return True
 
 def update_user_resume(user_profile: UserProfile, user_name: str, db: Session):
-    # 1. 기존 레코드 조회
-    # user_id가 Primary Key는 아니지만, Unique하게 관리
-    existing_record = db.execute(
-        select(UserEmbedding)
-        .where(UserEmbedding.user_id == user_profile.user_id)
+    profile = db.execute(
+        select(ApplicantProfile)
+        .where(ApplicantProfile.applicant_id == user_profile.user_id)
     ).scalar_one_or_none()
-    
-    # 2. 로직 분기: UPDATE 또는 INSERT
-    if existing_record:
+
+    if profile:
         print(f"User ID {user_profile.user_id}: 기존 레코드를 업데이트합니다.")
-        
-        existing_record.user_name = user_name
-        existing_record.education = user_profile.education
-        existing_record.experiences = user_profile.experiences
-        existing_record.certifications = user_profile.certifications
+        profile.applicant_name = user_name
+        profile.educations = _json_text_items(user_profile.education)
+        profile.experiences = _json_text_items(user_profile.experiences)
+        profile.certifications = _string_list(user_profile.certifications)
     else:
         insert_user_resume(user_profile, user_name, db)
         return True
+
+    original_text = "\n".join(
+        part for part in [
+            user_profile.education or "",
+            user_profile.experiences or "",
+            user_profile.certifications or "",
+        ]
+        if part
+    ) or f"{user_name} profile"
+    embedding = Embedding.model.encode(original_text, convert_to_numpy=True).tolist()
+    embedding_record = db.execute(
+        select(UserEmbedding)
+        .where(
+            UserEmbedding.user_id == user_profile.user_id,
+            UserEmbedding.category == "profile",
+        )
+    ).scalar_one_or_none()
+
+    if embedding_record is None:
+        embedding_record = UserEmbedding(user_id=user_profile.user_id, category="profile")
+        db.add(embedding_record)
+
+    embedding_record.user_name = user_name
+    embedding_record.original_text = original_text
+    embedding_record.embedding = embedding
+
     db.commit()
     return True
+
+
+def _json_text_items(value: str | None) -> list[dict]:
+    return [{"text": value}] if value else []
+
+
+def _string_list(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionLocal: sessionmaker):
     db = SessionLocal()
