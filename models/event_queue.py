@@ -7,6 +7,7 @@ DataT = TypeVar('DataT')
 
 class EventType(str, Enum):
     # Spring -> AI
+    APPLICANT_PROFILE_CREATED = "APPLICANT_PROFILE_CREATED"
     APPLICANT_PROFILE_CHANGED = "APPLICANT_PROFILE_CHANGED"
     JD_ANALYSIS_REQUESTED = "JD_ANALYSIS_REQUESTED"
     APPLICANT_ANALYSIS_REQUESTED = "APPLICANT_ANALYSIS_REQUESTED"
@@ -63,6 +64,9 @@ class ApplicantProfileChangedData(BaseModel):
 
 class ApplicantProfileChangedEvent(EventEnvelope[ApplicantProfileChangedData]):
     event_type: Literal[EventType.APPLICANT_PROFILE_CHANGED]
+
+class ApplicantProfileCreatedEvent(EventEnvelope[ApplicantProfileChangedData]):
+    event_type: Literal[EventType.APPLICANT_PROFILE_CREATED]
 
 # Response Data (AI -> Spring)
 class ApplicantProfileSyncCompletedData(BaseModel):
@@ -236,6 +240,7 @@ class MatchingCompletedEvent(EventEnvelope[MatchingCompletedData]):
 
 RequestEventUnion = Annotated[
     Union[
+        ApplicantProfileCreatedEvent,
         ApplicantProfileChangedEvent,
         JDAnalysisRequestedEvent,
         ApplicantAnalysisRequestedEvent,

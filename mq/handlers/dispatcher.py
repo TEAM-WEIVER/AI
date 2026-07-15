@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable
@@ -21,6 +22,7 @@ from models.event_queue import (
     ApplicantAnalysisCompletedData,
     ApplicantAnalysisCompletedEvent,
     ApplicantAnalysisRequestedEvent,
+    ApplicantProfileCreatedEvent,
     ApplicantProfileChangedEvent,
     ApplicantProfileSyncCompletedData,
     ApplicantProfileSyncCompletedEvent,
@@ -60,32 +62,46 @@ from services.worker import calculate_culture_embedding, calculate_skill_embeddi
 
 
 eval_service = EvalModule()
+logger = logging.getLogger(__name__)
 
 
 async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.AbstractChannel):
-    event = EventParser.validate_json(raw_body)
+    try:
+        event = EventParser.validate_json(raw_body)
+    except Exception:
+        logger.exception(
+            "Failed to parse event message. raw_body=%s",
+            raw_body.decode("utf-8", errors="replace"),
+        )
+        raise
 
-    match event.event_type:
-        case EventType.APPLICANT_PROFILE_CHANGED:
-            await handle_profile_sync(event, db, channel)
-        case EventType.JD_ANALYSIS_REQUESTED:
-            await handle_jd_analysis(event, db, channel)
-        case EventType.APPLICANT_ANALYSIS_REQUESTED:
-            await handle_applicant_analysis(event, db, channel)
-        case EventType.MATCHING_REQUESTED:
-            await handle_matching(event, db, channel)
-        case EventType.INTERVIEW_QUESTION_REQUESTED:
-            await handle_interview_question(event, db, channel)
-        case EventType.INTERVIEW_TRANSCRIPT_SAVE_REQUESTED:
-            await handle_transcript_save(event, db, channel)
-        case EventType.INTERVIEW_REPORT_REQUESTED:
-            await handle_interview_report(event, db, channel)
-        case _:
-            print(f"[Dispatcher] Ignoring event type not consumed by AI: {event.event_type}")
+    try:
+        match event.event_type:
+            case EventType.APPLICANT_PROFILE_CREATED:
+                await handle_profile_sync(event, db, channel)
+            case EventType.APPLICANT_PROFILE_CHANGED:
+                await handle_profile_sync(event, db, channel)
+            case EventType.JD_ANALYSIS_REQUESTED:
+                await handle_jd_analysis(event, db, channel)
+            case EventType.APPLICANT_ANALYSIS_REQUESTED:
+                await handle_applicant_analysis(event, db, channel)
+            case EventType.MATCHING_REQUESTED:
+                await handle_matching(event, db, channel)
+            case EventType.INTERVIEW_QUESTION_REQUESTED:
+                await handle_interview_question(event, db, channel)
+            case EventType.INTERVIEW_TRANSCRIPT_SAVE_REQUESTED:
+                await handle_transcript_save(event, db, channel)
+            case EventType.INTERVIEW_REPORT_REQUESTED:
+                await handle_interview_report(event, db, channel)
+            case _:
+                print(f"[Dispatcher] Ignoring event type not consumed by AI: {event.event_type}")
+    except Exception:
+        logger.exception("Failed to handle event message. context=%s", _event_log_context(event))
+        raise
 
 
 async def handle_profile_sync(
-    request_event: ApplicantProfileChangedEvent,
+    request_event: ApplicantProfileCreatedEvent | ApplicantProfileChangedEvent,
     db: Session,
     channel: aio_pika.abc.AbstractChannel,
 ):
@@ -468,6 +484,28 @@ def _routing_key(event_type: EventType) -> str:
     return event_type.value.lower().replace("_", ".")
 
 
+def _event_log_context(event) -> dict[str, object]:
+    data = getattr(event, "data", None)
+    context = {
+        "event_type": getattr(event, "event_type", None),
+        "event_id": getattr(event, "event_id", None),
+        "correlation_id": getattr(event, "correlation_id", None),
+    }
+
+    for field_name in (
+        "applicant_id",
+        "jd_id",
+        "company_id",
+        "interview_session_id",
+        "sequence",
+    ):
+        value = getattr(data, field_name, None)
+        if value is not None:
+            context[field_name] = value
+
+    return context
+
+
 def _get_profile_or_retry(db: Session, applicant_id: int) -> ApplicantProfile:
     profile = db.query(ApplicantProfile).filter(
         ApplicantProfile.applicant_id == applicant_id
@@ -736,4 +774,3 @@ def _last_interview_text(last_interview) -> str:
     if last_interview.answer:
         parts.append(f"A: {last_interview.answer}")
     return "\n".join(parts)
-
