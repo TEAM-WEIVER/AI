@@ -80,6 +80,15 @@ class InterviewFlowTest(unittest.TestCase):
         self.assertFalse(interview._can_retry_culture_answer("C_01_R1"))
         self.assertEqual(interview.next_regular_question_code("C_01_R1"), "C_02_00")
 
+    def test_next_question_phase(self):
+        self.assertEqual(interview.phase_for_next_question(None), "technical")
+        self.assertEqual(interview.phase_for_next_question("S_01_00"), "technical")
+        self.assertEqual(interview.phase_for_next_question("S_03_02"), "culture")
+        self.assertEqual(interview.phase_for_next_question("C_01_00"), "culture")
+        self.assertEqual(interview.phase_for_next_question("C_01_R1"), "culture")
+        self.assertEqual(interview.phase_for_next_question("C_03_00"), "culture")
+        self.assertIsNone(interview.phase_for_next_question("C_03_R1"))
+
     def test_legacy_state_mapping_is_backward_compatible(self):
         self.assertEqual(interview.question_code_for_state(0), "S_01_00")
         self.assertEqual(interview.question_code_for_state(101), "S_01_01")
