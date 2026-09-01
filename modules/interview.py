@@ -1,159 +1,205 @@
 import asyncio
-import dspy
-from sqlalchemy.orm import Session
-from enum import IntEnum
+from dataclasses import dataclass
 from typing import Optional
 
-from signatures.interview import SkillAlphaSignature, TechInterviewSignature, TeamConflictSignature
+import dspy
+from sqlalchemy.orm import Session
+
+from signatures.interview import (
+    CultureQuestionGeneratorSignature,
+    InterviewPlannerSignature,
+    RetryQuestionGeneratorSignature,
+    TechnicalQuestionGeneratorSignature,
+)
 from models.schemas import InterviewResponse, InterviewHistoryEntry
 from models.database import InterviewSession
 
-class InterviewState(IntEnum):
-    """
-    인터뷰 진행 상태를 정의.
 
-    state는 "이번 요청에서 생성할 질문"을 의미한다.
-    READY(0)는 첫 기술 메인 질문으로 진입하기 위한 초기 상태다.
-    """
-    READY = 0
+TECHNICAL_MAIN_QUESTION_COUNT = 3
+TECHNICAL_FOLLOWUP_QUESTION_COUNT = 2
+CULTURE_MAIN_QUESTION_COUNT = 3
+CULTURE_RETRY_LIMIT = 1
 
-    TECH_01_MAIN = 100
-    TECH_01_FOLLOWUP_01 = 101
-    TECH_01_FOLLOWUP_02 = 102
-    TECH_01_FOLLOWUP_03 = 103
+END_QUESTION_CODE = "E_00_00"
 
-    TECH_02_MAIN = 200
-    TECH_02_FOLLOWUP_01 = 201
-    TECH_02_FOLLOWUP_02 = 202
-    TECH_02_FOLLOWUP_03 = 203
+SCHWARTZ_GROUPS = """
+A. 자율·혁신군
+- 자기방향성
+- 자극추구
+- 쾌락주의
 
-    TECH_03_MAIN = 300
-    TECH_03_FOLLOWUP_01 = 301
-    TECH_03_FOLLOWUP_02 = 302
-    TECH_03_FOLLOWUP_03 = 303
+B. 성과·영향군
+- 성취
+- 권력
 
-    CULTURE_01_MAIN = 400
-    CULTURE_01_FOLLOWUP_01 = 401
+C. 안정·질서군
+- 안전
+- 전통
+- 순응
 
-    CULTURE_02_MAIN = 500
-    CULTURE_02_FOLLOWUP_01 = 501
+D. 관계·공동체군
+- 호의
+- 보편주의
 
-    INTERVIEW_END = 900
-    COMPLETED = 999
+성향 타입
+- A + B = 공격적 혁신가: 주도적으로 판을 흔들고 결과로 증명함
+- A + D = 포용적 혁신가: 사람 중심의 변화를 추구하며 협력을 이끎
+- C + B = 전략적 수호자: 정해진 체계 안에서 효율을 극대화함
+- C + D = 안정적 조력자: 조직의 질서와 구성원의 화합을 지킴
+""".strip()
 
 
-INTERVIEW_FLOW = {
-    InterviewState.READY: InterviewState.TECH_01_FOLLOWUP_01,
-    InterviewState.TECH_01_MAIN: InterviewState.TECH_01_FOLLOWUP_01,
-    InterviewState.TECH_01_FOLLOWUP_01: InterviewState.TECH_01_FOLLOWUP_02,
-    InterviewState.TECH_01_FOLLOWUP_02: InterviewState.TECH_01_FOLLOWUP_03,
-    InterviewState.TECH_01_FOLLOWUP_03: InterviewState.TECH_02_MAIN,
-    InterviewState.TECH_02_MAIN: InterviewState.TECH_02_FOLLOWUP_01,
-    InterviewState.TECH_02_FOLLOWUP_01: InterviewState.TECH_02_FOLLOWUP_02,
-    InterviewState.TECH_02_FOLLOWUP_02: InterviewState.TECH_02_FOLLOWUP_03,
-    InterviewState.TECH_02_FOLLOWUP_03: InterviewState.TECH_03_MAIN,
-    InterviewState.TECH_03_MAIN: InterviewState.TECH_03_FOLLOWUP_01,
-    InterviewState.TECH_03_FOLLOWUP_01: InterviewState.TECH_03_FOLLOWUP_02,
-    InterviewState.TECH_03_FOLLOWUP_02: InterviewState.TECH_03_FOLLOWUP_03,
-    InterviewState.TECH_03_FOLLOWUP_03: InterviewState.CULTURE_01_MAIN,
-    InterviewState.CULTURE_01_MAIN: InterviewState.CULTURE_01_FOLLOWUP_01,
-    InterviewState.CULTURE_01_FOLLOWUP_01: InterviewState.CULTURE_02_MAIN,
-    InterviewState.CULTURE_02_MAIN: InterviewState.CULTURE_02_FOLLOWUP_01,
-    InterviewState.CULTURE_02_FOLLOWUP_01: InterviewState.INTERVIEW_END,
-    InterviewState.INTERVIEW_END: InterviewState.COMPLETED,
-    InterviewState.COMPLETED: InterviewState.COMPLETED,
+@dataclass(frozen=True)
+class QuestionSlot:
+    code: str
+    phase: str
+    slot_type: str
+    question_number: int
+    followup_number: int = 0
+    retry_number: int = 0
+
+    @property
+    def is_retry(self) -> bool:
+        return self.retry_number > 0
+
+
+def _technical_code(question_number: int, followup_number: int = 0) -> str:
+    return f"S_{question_number:02d}_{followup_number:02d}"
+
+
+def _culture_code(question_number: int) -> str:
+    return f"C_{question_number:02d}_00"
+
+
+def _culture_retry_code(question_number: int, retry_number: int = 1) -> str:
+    return f"C_{question_number:02d}_R{retry_number}"
+
+
+def _build_regular_slots() -> list[QuestionSlot]:
+    slots = []
+    for question_number in range(1, TECHNICAL_MAIN_QUESTION_COUNT + 1):
+        slots.append(
+            QuestionSlot(
+                code=_technical_code(question_number),
+                phase="technical",
+                slot_type="technical_main",
+                question_number=question_number,
+            )
+        )
+        for followup_number in range(1, TECHNICAL_FOLLOWUP_QUESTION_COUNT + 1):
+            slots.append(
+                QuestionSlot(
+                    code=_technical_code(question_number, followup_number),
+                    phase="technical",
+                    slot_type="technical_followup",
+                    question_number=question_number,
+                    followup_number=followup_number,
+                )
+            )
+
+    for question_number in range(1, CULTURE_MAIN_QUESTION_COUNT + 1):
+        slots.append(
+            QuestionSlot(
+                code=_culture_code(question_number),
+                phase="culture",
+                slot_type="culture_main",
+                question_number=question_number,
+            )
+        )
+
+    return slots
+
+
+REGULAR_SLOTS = _build_regular_slots()
+REGULAR_SLOT_BY_CODE = {slot.code: slot for slot in REGULAR_SLOTS}
+NEXT_REGULAR_CODE_BY_CODE = {
+    slot.code: REGULAR_SLOTS[index + 1].code if index + 1 < len(REGULAR_SLOTS) else END_QUESTION_CODE
+    for index, slot in enumerate(REGULAR_SLOTS)
 }
+NEXT_REGULAR_CODE_BY_CODE[END_QUESTION_CODE] = END_QUESTION_CODE
+
+LEGACY_STATE_TO_CODE = {0: REGULAR_SLOTS[0].code}
+for slot in REGULAR_SLOTS:
+    if slot.phase == "technical":
+        LEGACY_STATE_TO_CODE[(slot.question_number * 100) + slot.followup_number] = slot.code
+    else:
+        legacy_question_number = TECHNICAL_MAIN_QUESTION_COUNT + slot.question_number
+        LEGACY_STATE_TO_CODE[legacy_question_number * 100] = slot.code
+LEGACY_STATE_TO_CODE[900] = END_QUESTION_CODE
+LEGACY_STATE_TO_CODE[999] = END_QUESTION_CODE
+
+LEGACY_CODE_TO_STATE = {code: state for state, code in LEGACY_STATE_TO_CODE.items()}
 
 
-STATE_TO_QUESTION_CODE = {
-    InterviewState.READY: "S_01_00",
-    InterviewState.TECH_01_MAIN: "S_01_00",
-    InterviewState.TECH_01_FOLLOWUP_01: "S_01_01",
-    InterviewState.TECH_01_FOLLOWUP_02: "S_01_02",
-    InterviewState.TECH_01_FOLLOWUP_03: "S_01_03",
-    InterviewState.TECH_02_MAIN: "S_02_00",
-    InterviewState.TECH_02_FOLLOWUP_01: "S_02_01",
-    InterviewState.TECH_02_FOLLOWUP_02: "S_02_02",
-    InterviewState.TECH_02_FOLLOWUP_03: "S_02_03",
-    InterviewState.TECH_03_MAIN: "S_03_00",
-    InterviewState.TECH_03_FOLLOWUP_01: "S_03_01",
-    InterviewState.TECH_03_FOLLOWUP_02: "S_03_02",
-    InterviewState.TECH_03_FOLLOWUP_03: "S_03_03",
-    InterviewState.CULTURE_01_MAIN: "C_01_00",
-    InterviewState.CULTURE_01_FOLLOWUP_01: "C_01_01",
-    InterviewState.CULTURE_02_MAIN: "C_02_00",
-    InterviewState.CULTURE_02_FOLLOWUP_01: "C_02_01",
-    InterviewState.INTERVIEW_END: "E_00_00",
-    InterviewState.COMPLETED: "E_00_00",
-}
-
-QUESTION_CODE_TO_STATE = {
-    "S_01_00": InterviewState.TECH_01_MAIN,
-    "S_01_01": InterviewState.TECH_01_FOLLOWUP_01,
-    "S_01_02": InterviewState.TECH_01_FOLLOWUP_02,
-    "S_01_03": InterviewState.TECH_01_FOLLOWUP_03,
-    "S_02_00": InterviewState.TECH_02_MAIN,
-    "S_02_01": InterviewState.TECH_02_FOLLOWUP_01,
-    "S_02_02": InterviewState.TECH_02_FOLLOWUP_02,
-    "S_02_03": InterviewState.TECH_02_FOLLOWUP_03,
-    "S_03_00": InterviewState.TECH_03_MAIN,
-    "S_03_01": InterviewState.TECH_03_FOLLOWUP_01,
-    "S_03_02": InterviewState.TECH_03_FOLLOWUP_02,
-    "S_03_03": InterviewState.TECH_03_FOLLOWUP_03,
-    "C_01_00": InterviewState.CULTURE_01_MAIN,
-    "C_01_01": InterviewState.CULTURE_01_FOLLOWUP_01,
-    "C_02_00": InterviewState.CULTURE_02_MAIN,
-    "C_02_01": InterviewState.CULTURE_02_FOLLOWUP_01,
-    "E_00_00": InterviewState.INTERVIEW_END,
-}
+def _retry_slot_for_code(question_code: str) -> QuestionSlot:
+    base_slot = REGULAR_SLOT_BY_CODE[question_code]
+    return QuestionSlot(
+        code=_culture_retry_code(base_slot.question_number),
+        phase="culture",
+        slot_type="culture_retry",
+        question_number=base_slot.question_number,
+        retry_number=1,
+    )
 
 
-def state_for_next_question(last_question_code: Optional[str]) -> InterviewState:
-    if last_question_code is None:
-        return InterviewState.READY
-
-    answered_state = QUESTION_CODE_TO_STATE.get(last_question_code)
-    if answered_state is None:
-        raise ValueError(f"Invalid interview question code: {last_question_code}")
-    return INTERVIEW_FLOW[answered_state]
+def _base_code_for_retry(question_code: str) -> Optional[str]:
+    parts = question_code.split("_")
+    if len(parts) == 3 and parts[0] == "C" and parts[1].isdigit() and parts[2] == "R1":
+        return f"C_{parts[1]}_00"
+    return None
 
 
-def question_code_for_state(state: int) -> str:
-    interview_state = InterviewState(state)
+def _slot_for_code(question_code: str) -> QuestionSlot:
+    if question_code in REGULAR_SLOT_BY_CODE:
+        return REGULAR_SLOT_BY_CODE[question_code]
+
+    base_code = _base_code_for_retry(question_code)
+    if base_code in REGULAR_SLOT_BY_CODE:
+        return _retry_slot_for_code(base_code)
+
+    raise ValueError(f"Invalid interview question code: {question_code}")
+
+
+def _can_retry_culture_answer(last_question_code: Optional[str]) -> bool:
+    if CULTURE_RETRY_LIMIT < 1 or not last_question_code:
+        return False
+    if _base_code_for_retry(last_question_code):
+        return False
+
+    slot = REGULAR_SLOT_BY_CODE.get(last_question_code)
+    return bool(slot and slot.slot_type == "culture_main")
+
+
+def state_for_next_question(last_question_code: Optional[str]) -> str:
+    return next_regular_question_code(last_question_code)
+
+
+def question_code_for_state(state: int | str) -> str:
+    if isinstance(state, str):
+        _slot_for_code(state) if state != END_QUESTION_CODE else None
+        return state
+
     try:
-        return STATE_TO_QUESTION_CODE[interview_state]
-    except KeyError as exc:
+        return LEGACY_STATE_TO_CODE[int(state)]
+    except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"Interview state cannot be converted to question code: {state}") from exc
 
 
-TECH_MAIN_STATES = {
-    InterviewState.READY,
-    InterviewState.TECH_01_MAIN,
-    InterviewState.TECH_02_MAIN,
-    InterviewState.TECH_03_MAIN,
-}
+def next_regular_question_code(last_question_code: Optional[str]) -> str:
+    if last_question_code is None:
+        return REGULAR_SLOTS[0].code
 
-TECH_FOLLOWUP_STATES = {
-    InterviewState.TECH_01_FOLLOWUP_01,
-    InterviewState.TECH_01_FOLLOWUP_02,
-    InterviewState.TECH_01_FOLLOWUP_03,
-    InterviewState.TECH_02_FOLLOWUP_01,
-    InterviewState.TECH_02_FOLLOWUP_02,
-    InterviewState.TECH_02_FOLLOWUP_03,
-    InterviewState.TECH_03_FOLLOWUP_01,
-    InterviewState.TECH_03_FOLLOWUP_02,
-    InterviewState.TECH_03_FOLLOWUP_03,
-}
+    base_code = _base_code_for_retry(last_question_code) or last_question_code
+    try:
+        return NEXT_REGULAR_CODE_BY_CODE[base_code]
+    except KeyError as exc:
+        raise ValueError(f"Invalid interview question code: {last_question_code}") from exc
 
-CULTURE_MAIN_STATES = {
-    InterviewState.CULTURE_01_MAIN,
-    InterviewState.CULTURE_02_MAIN,
-}
 
-CULTURE_FOLLOWUP_STATES = {
-    InterviewState.CULTURE_01_FOLLOWUP_01,
-    InterviewState.CULTURE_02_FOLLOWUP_01,
-}
+def legacy_state_for_code(question_code: str) -> int:
+    base_code = _base_code_for_retry(question_code) or question_code
+    return LEGACY_CODE_TO_STATE.get(base_code, 999)
+
 
 class Interview:
     def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int):
@@ -164,7 +210,7 @@ class Interview:
         self.name = name
         self.session_id = session_id
         self.user_id = user_id
-    
+
     def _create_new_session(self) -> int:
         new_session = InterviewSession(user_id=self.user_id)
         self.db.add(new_session)
@@ -173,33 +219,172 @@ class Interview:
         self.session_id = new_session.id
         return self.session_id
 
-    async def manager(self, interview_history: list[InterviewHistoryEntry], state: int) -> InterviewResponse:
-        current_state = self._coerce_state(state)
-        history_str = self._format_history(interview_history)
-
-        if self.session_id is None and current_state != InterviewState.COMPLETED:
+    async def manager(
+        self,
+        interview_history: list[InterviewHistoryEntry],
+        state: int | str | None = None,
+        last_question_code: Optional[str] = None,
+    ) -> InterviewResponse:
+        if self.session_id is None:
             await self._run_sync_task(self._create_new_session)
 
-        final_question = await self._generate_question(current_state, history_str)
-        next_state = INTERVIEW_FLOW[current_state]
+        last_interview = interview_history[-1] if interview_history else None
+        history_str = self._format_history(interview_history)
 
-        response = InterviewResponse(
+        if last_question_code is not None:
+            question_code, final_question = await self.generate_next_question(
+                last_question_code,
+                last_interview,
+                history_str,
+            )
+        else:
+            current_code = question_code_for_state(0 if state is None else state)
+            final_question = await self.generate_question_by_code(current_code, last_interview, history_str)
+            question_code = current_code
+
+        next_code = next_regular_question_code(question_code)
+        return InterviewResponse(
             result=final_question,
-            state=int(next_state),
+            state=legacy_state_for_code(next_code),
             session_id=self.session_id,
+            question_code=question_code,
+            next_question_code=next_code,
         )
-        print(current_state, "--->", next_state)
-        return response
 
-    async def generate_question_by_state(self, state: int, history_str: str) -> str:
-        current_state = self._coerce_state(state)
-        return await self._generate_question(current_state, history_str)
+    async def generate_next_question(
+        self,
+        last_question_code: Optional[str],
+        last_interview,
+        interview_history: str = "",
+    ) -> tuple[str, str]:
+        previous_question, previous_answer = self._last_interview_parts(last_interview)
+        history_str = interview_history or self._format_last_interview(previous_question, previous_answer)
 
-    def _coerce_state(self, state: int) -> InterviewState:
-        try:
-            return InterviewState(state)
-        except ValueError as exc:
-            raise ValueError(f"Invalid interview state: {state}") from exc
+        if _can_retry_culture_answer(last_question_code):
+            retry_code = _culture_retry_code(REGULAR_SLOT_BY_CODE[last_question_code].question_number)
+            retry_slot = _slot_for_code(retry_code)
+            plan = await self._plan_question(retry_slot, previous_question, previous_answer, history_str)
+            if self._as_bool(self._response_text(plan, "should_retry")):
+                question = await self._generate_retry_question(retry_slot, plan, previous_question, previous_answer)
+                return retry_code, question
+
+        next_code = next_regular_question_code(last_question_code)
+        question = await self.generate_question_by_code(next_code, last_interview, history_str)
+        return next_code, question
+
+    async def generate_question_by_state(self, state: int | str, history_str: str) -> str:
+        return await self.generate_question_by_code(question_code_for_state(state), None, history_str)
+
+    async def generate_question_by_code(self, question_code: str, last_interview=None, interview_history: str = "") -> str:
+        if question_code == END_QUESTION_CODE:
+            return "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
+
+        slot = _slot_for_code(question_code)
+        previous_question, previous_answer = self._last_interview_parts(last_interview)
+        plan = await self._plan_question(slot, previous_question, previous_answer, interview_history)
+
+        if slot.phase == "technical":
+            question = await self._generate_technical_question(slot, plan, interview_history)
+            return f"{self._opening(slot)} {question}".strip()
+
+        if slot.slot_type == "culture_retry":
+            return await self._generate_retry_question(slot, plan, previous_question, previous_answer)
+
+        question = await self._generate_culture_question(slot, plan, interview_history)
+        return f"{self._opening(slot)} {question}".strip()
+
+    async def _plan_question(
+        self,
+        slot: QuestionSlot,
+        previous_question: str,
+        previous_answer: str,
+        interview_history: str,
+    ):
+        planner = dspy.ChainOfThought(InterviewPlannerSignature)
+        return await asyncio.wait_for(
+            self._run_sync_task(
+                planner,
+                role=self.role or self.job,
+                essays=self.essays or "",
+                current_question_code=slot.code,
+                slot_type=slot.slot_type,
+                previous_question=previous_question,
+                previous_answer=previous_answer,
+                interview_history=interview_history,
+                schwartz_groups=SCHWARTZ_GROUPS,
+            ),
+            timeout=30.0,
+        )
+
+    async def _generate_technical_question(self, slot: QuestionSlot, plan, interview_history: str) -> str:
+        generator = dspy.ChainOfThought(TechnicalQuestionGeneratorSignature)
+        response = await asyncio.wait_for(
+            self._run_sync_task(
+                generator,
+                role=self.role or self.job,
+                essays=self.essays or "",
+                current_question_code=slot.code,
+                slot_type=slot.slot_type,
+                interview_history=interview_history,
+                focus_topic=self._response_text(plan, "focus_topic"),
+                question_intent=self._response_text(plan, "question_intent"),
+            ),
+            timeout=30.0,
+        )
+        return self._clean_question(response.question)
+
+    async def _generate_culture_question(self, slot: QuestionSlot, plan, interview_history: str) -> str:
+        generator = dspy.ChainOfThought(CultureQuestionGeneratorSignature)
+        response = await asyncio.wait_for(
+            self._run_sync_task(
+                generator,
+                role=self.role or self.job,
+                essays=self.essays or "",
+                current_question_code=slot.code,
+                interview_history=interview_history,
+                schwartz_groups=SCHWARTZ_GROUPS,
+                schwartz_group=self._response_text(plan, "schwartz_group"),
+                schwartz_values=self._response_text(plan, "schwartz_values"),
+                culture_type=self._response_text(plan, "culture_type"),
+                question_intent=self._response_text(plan, "question_intent"),
+            ),
+            timeout=30.0,
+        )
+        return self._clean_question(response.question)
+
+    async def _generate_retry_question(
+        self,
+        slot: QuestionSlot,
+        plan,
+        previous_question: str,
+        previous_answer: str,
+    ) -> str:
+        generator = dspy.ChainOfThought(RetryQuestionGeneratorSignature)
+        response = await asyncio.wait_for(
+            self._run_sync_task(
+                generator,
+                role=self.role or self.job,
+                previous_question=previous_question,
+                previous_answer=previous_answer,
+                retry_reason=self._response_text(plan, "retry_reason"),
+                schwartz_group=self._response_text(plan, "schwartz_group"),
+                schwartz_values=self._response_text(plan, "schwartz_values"),
+                question_intent=self._response_text(plan, "question_intent"),
+            ),
+            timeout=30.0,
+        )
+        return self._clean_question(response.question)
+
+    def _opening(self, slot: QuestionSlot) -> str:
+        if slot.code == REGULAR_SLOTS[0].code:
+            return f"{self.name}님 안녕하세요. 기술 면접을 시작하겠습니다."
+        if slot.slot_type == "technical_main":
+            return "좋습니다. 다음 기술 주제로 넘어가겠습니다."
+        if slot.code == _culture_code(1):
+            return f"{self.name}님, 이제 인성/적성 면접을 시작하겠습니다."
+        if slot.slot_type == "culture_main":
+            return "다음 인성/적성 질문으로 넘어가겠습니다."
+        return ""
 
     def _format_history(self, interview_history) -> str:
         history = []
@@ -208,117 +393,35 @@ class Interview:
             history.append(f"A: {entry.answer}")
         return "\n".join(history)
 
-    async def _generate_question(self, state: InterviewState, history_str: str) -> str:
-        if state in TECH_MAIN_STATES:
-            opening = self._tech_opening(state)
-            question = await asyncio.wait_for(
-                self._run_sync_task(self.skill_alpha, opening, history_str),
-                timeout=30.0,
-            )
-            return f"{opening} {question}"
+    def _last_interview_parts(self, last_interview) -> tuple[str, str]:
+        if last_interview is None:
+            return "", ""
+        return (
+            str(getattr(last_interview, "question", "") or ""),
+            str(getattr(last_interview, "answer", "") or ""),
+        )
 
-        if state in TECH_FOLLOWUP_STATES:
-            prompted_history = self._with_instruction(
-                history_str,
-                "방금 지원자의 답변을 바탕으로 실제 면접처럼 더 깊게 확인하는 기술 꼬리질문을 한 문장으로 생성하세요.",
-            )
-            question = await asyncio.wait_for(
-                self._run_sync_task(self.tech_interview, prompted_history),
-                timeout=30.0,
-            )
-            return question
+    def _format_last_interview(self, question: str, answer: str) -> str:
+        parts = []
+        if question:
+            parts.append(f"Q: {question}")
+        if answer:
+            parts.append(f"A: {answer}")
+        return "\n".join(parts)
 
-        if state in CULTURE_MAIN_STATES:
-            opening = self._culture_opening(state)
-            prompted_history = self._with_instruction(
-                history_str,
-                "이전 질문과 중복되지 않게 지원자의 협업 방식, 갈등 해결, 책임감, 성장 태도를 볼 수 있는 컬처핏 질문을 한 문장으로 생성하세요.",
-            )
-            question = await asyncio.wait_for(
-                self._run_sync_task(self.team_conflict, prompted_history),
-                timeout=30.0,
-            )
-            return f"{opening} {question}"
+    def _response_text(self, response, field_name: str) -> str:
+        return str(getattr(response, field_name, "") or "").strip()
 
-        if state in CULTURE_FOLLOWUP_STATES:
-            prompted_history = self._with_instruction(
-                history_str,
-                "방금 지원자의 답변을 바탕으로 행동의 이유, 본인의 역할, 배운 점을 더 구체적으로 묻는 컬처핏 꼬리질문을 한 문장으로 생성하세요.",
-            )
-            question = await asyncio.wait_for(
-                self._run_sync_task(self.team_conflict, prompted_history),
-                timeout=30.0,
-            )
-            return question
-
-        if state == InterviewState.INTERVIEW_END:
-            return "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
-
-        return "이미 종료된 면접입니다."
-
-    def _tech_opening(self, state: InterviewState) -> str:
-        if state in {InterviewState.READY, InterviewState.TECH_01_MAIN}:
-            return f"{self.name}님 안녕하세요. 기술 면접을 시작하겠습니다."
-        return "좋습니다. 다음 기술 주제로 넘어가겠습니다."
-
-    def _culture_opening(self, state: InterviewState) -> str:
-        if state == InterviewState.CULTURE_01_MAIN:
-            return f"{self.name}님, 이제 컬처핏 면접을 시작하겠습니다."
-        return "다음 컬처핏 질문으로 넘어가겠습니다."
-
-    def _with_instruction(self, history_str: str, instruction: str) -> str:
-        if history_str:
-            return f"[면접관 지침]\n{instruction}\n\n[이전 면접 기록]\n{history_str}"
-        return f"[면접관 지침]\n{instruction}"
+    def _as_bool(self, value) -> bool:
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"true", "1", "yes", "y", "네", "예", "맞음"}
 
     def _clean_question(self, question: str) -> str:
         cleaned = (question or "").strip()
         if not cleaned:
             raise RuntimeError("LLM returned an empty interview question.")
         return cleaned
-    
-    async def _run_sync_task(self, func, *args, **kwargs):
-        """
-        Blocking I/O (LLM 호출, 동기 DB 등)를 별도 스레드에서 실행
-        """
-        return await asyncio.to_thread(func, *args, **kwargs)
-    
-    def skill_alpha(self, manager_acknowledgement: str, interview_history: str = "") -> str:
-        skill_alpha_evaluator = dspy.Predict(SkillAlphaSignature)
-        essays = self.essays or ""
-        if interview_history:
-            essays = (
-                f"{essays}\n\n"
-                "[이전 면접 기록]\n"
-                f"{interview_history}\n\n"
-                "[면접관 지침]\n"
-                "이전 질문과 중복되지 않는 새로운 기술 주제를 골라 질문하세요."
-            )
-        skill_response = skill_alpha_evaluator(
-            job_role=self.role or self.job,
-            essays=essays,
-            manager_acknowledgement=manager_acknowledgement
-        )
-        question = skill_response.question
-        return self._clean_question(question)
 
-    def tech_interview(self, interview_history: str) -> str:
-        tech_interview_evaluator = dspy.ChainOfThought(TechInterviewSignature)
-        tech_response = tech_interview_evaluator(
-            role=self.role,
-            essays=self.essays or "",
-            interview_history=interview_history
-        )
-        print(tech_response)
-        question = tech_response.question
-        return self._clean_question(question)
-        
-    def team_conflict(self, interview_history: str) -> str:
-        team_conflict_evaluator = dspy.ChainOfThought(TeamConflictSignature)
-        conflict_response = team_conflict_evaluator(
-            role=self.role,
-            essays=self.essays or "",
-            interview_history=interview_history
-        )
-        question = conflict_response.question
-        return self._clean_question(question)
+    async def _run_sync_task(self, func, *args, **kwargs):
+        return await asyncio.to_thread(func, *args, **kwargs)

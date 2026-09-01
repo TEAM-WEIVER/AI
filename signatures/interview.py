@@ -1,73 +1,98 @@
 import dspy
 
-class SkillAlphaSignature(dspy.Signature):
+
+class InterviewPlannerSignature(dspy.Signature):
     """
-    당신은 기업 면접관입니다.  
-    지원자의 자기소개서 내용을 바탕으로, 실제 면접 상황에서 사용할 자연스러운 질문을 한 문장으로 만드세요.
+    당신은 기업 면접 플래너입니다.
 
-    다음 지침을 따르세요:
-    1. 자소서 내용에 등장하는 기업명, 프로젝트명, 역할, 기술, 문제 상황 등을 분석합니다.  
-    2. 자소서에 있는 프로젝트에서 어떤 어려움이 있었으며 이를 어떻게 극복했는지에 대해 구체적으로 질문합니다.
-    3. 질문은 면접에서 직접 말로 던지는 것처럼 자연스럽게 작성합니다.  
-    4. 질문은 한 문장으로만 작성하세요.  
+    지원자의 자기소개서, 직무, 이전 면접 기록, 현재 질문 슬롯을 바탕으로
+    이번 질문에서 확인할 주제와 의도를 계획하세요.
 
-    예시:
-    A 프로젝트에서 백엔드 개발을 맡았다고 했는데, 그 프로젝트에서 가장 큰 여려움은 무엇이었고, 어떻게 해결하셨나요?
+    인성/적성 재질문 슬롯에서는 이전 답변이 이전 질문의 의도와 맞는지 판단합니다.
+    답변이 질문 의도와 다르거나 지나치게 회피적일 때만 should_retry를 True로 설정하세요.
     """
 
-    job_role: str = dspy.InputField(desc="The candidate's job role (e.g., Backend Developer)")
-
-    essays: str = dspy.InputField(desc="지원자의 자기소개서 내용")
-
-    manager_acknowledgement = dspy.InputField(
-        desc="The manager's (AI's) own brief preceding utterance. (e.g., '아, 그렇군요.', '이해했습니다.') This provides conversational context."
+    role: str = dspy.InputField(desc="지원자의 지원 직무")
+    essays: str = dspy.InputField(desc="지원자의 자기소개서 및 프로젝트 경험")
+    current_question_code: str = dspy.InputField(desc="이번에 생성할 질문 코드")
+    slot_type: str = dspy.InputField(
+        desc="질문 슬롯 유형: technical_main, technical_followup, culture_main, culture_retry"
     )
-    
-    question: str = dspy.OutputField(desc="면접 질문")
+    previous_question: str = dspy.InputField(desc="직전 면접 질문. 없으면 빈 문자열")
+    previous_answer: str = dspy.InputField(desc="직전 면접 답변. 없으면 빈 문자열")
+    interview_history: str = dspy.InputField(desc="이전 면접 대화 기록")
+    schwartz_groups: str = dspy.InputField(desc="Schwartz 가치군 정의와 4가지 성향 타입")
 
-class TechInterviewSignature(dspy.Signature):
-    """
-    당신은 기업 면접관입니다.
-
-    당신의 역할은 지원자의 자기소개서(essays)와 이전 면접 대화(interview_history)를 분석하여,
-    지원자가 언급한 기술 스택에 대해 자연스럽게 이어질 수 있는 꼬리 질문을 생성하는 것입니다.
-    지원자가 실제로 언급한 기술 스택에 대해 정확한 이해와 실무 응용 능력을 평가할 수 있는 심층 기술 질문을 생성하는 것입니다.
-
-    질문은 기술 정의 수준이 아닌, 기술 간의 차이점, 선택 이유, 장단점, 내부 동작 원리 등을 묻는 형태여야 합니다.
-    """
-
-    role: str = dspy.InputField(desc="지원자 지원 직무")
-    essays: str = dspy.InputField(desc="지원자의 자기소개서 내용")
-    interview_history: str = dspy.InputField(
-        desc="이전 면접 대화 이력 리스트. 질문과 답변이 모두 포함되어 있으며, 지원자가 언급한 기술 스택을 기반으로 꼬리질문을 생성합니다."
+    should_retry: bool = dspy.OutputField(
+        desc="인성/적성 재질문이 필요하면 True, 아니면 False. 기술 질문과 일반 질문에서는 False"
     )
-    
-    question: str = dspy.OutputField(desc="면접 질문")
+    retry_reason: str = dspy.OutputField(desc="재질문이 필요한 이유. 필요 없으면 빈 문자열")
+    focus_topic: str = dspy.OutputField(desc="이번 질문에서 집중할 기술/경험/행동 주제")
+    schwartz_group: str = dspy.OutputField(desc="인성/적성 질문의 주요 가치군: A, B, C, D 또는 조합. 기술 질문이면 빈 문자열")
+    schwartz_values: str = dspy.OutputField(desc="확인할 Schwartz 세부 가치. 기술 질문이면 빈 문자열")
+    culture_type: str = dspy.OutputField(
+        desc="연결되는 성향 타입: 공격적 혁신가, 포용적 혁신가, 전략적 수호자, 안정적 조력자 또는 빈 문자열"
+    )
+    question_intent: str = dspy.OutputField(desc="이번 질문으로 검증하려는 구체적인 의도")
 
-class TeamConflictSignature(dspy.Signature):
+
+class TechnicalQuestionGeneratorSignature(dspy.Signature):
     """
-    당신은 기업 면접관입니다.
+    당신은 기업 기술 면접관입니다.
 
-    당신의 역할은 지원자의 자기소개서(essays)와 면접 대화(interview_history)를 분석하여,
-    프로젝트 진행 중 발생한 팀 내 갈등 상황과 어떻게 해결했는지에 대해 묻는 자연스럽고 구체적인 행동면접 질문을 생성하는 것입니다.
-
-    질문은 모호하거나 원론적이지 않고, 지원자의 실제 경험·의사소통 능력·리더십을 드러낼 수 있도록 설계해야 합니다.
+    Planner가 정한 주제와 질문 의도를 바탕으로 지원자의 실무 이해도,
+    선택 이유, 트레이드오프, 문제 해결 능력을 확인하는 질문을 한 문장으로 생성하세요.
+    기술 정의만 묻는 질문은 피하고, 지원자가 어필한 경험과 연결하세요.
     """
 
-    role = dspy.InputField(
-        desc="지원자의 지원 직무"
-    )
+    role: str = dspy.InputField(desc="지원자의 지원 직무")
+    essays: str = dspy.InputField(desc="지원자의 자기소개서 및 프로젝트 경험")
+    current_question_code: str = dspy.InputField(desc="이번 질문 코드")
+    slot_type: str = dspy.InputField(desc="technical_main 또는 technical_followup")
+    interview_history: str = dspy.InputField(desc="이전 면접 대화 기록")
+    focus_topic: str = dspy.InputField(desc="Planner가 정한 기술/경험 주제")
+    question_intent: str = dspy.InputField(desc="Planner가 정한 질문 의도")
 
-    essays = dspy.InputField(
-        desc="지원자의 자기소개서나 프로젝트 경험 내용. 팀 프로젝트나 협업 경험이 포함되어야 합니다."
-    )
+    question: str = dspy.OutputField(desc="면접에서 실제로 말할 자연스러운 한 문장 질문")
 
-    interview_history = dspy.InputField(
-        desc=("이전 면접 대화의 요약 또는 전체 기록.")
-    )
 
-    question = dspy.OutputField(
-        desc=(
-            "지원자의 협업 과정에서 발생할 수 있는 갈등 상황과 이를 해결한 경험에 대해 묻는 구체적인 행동면접 질문"
-        )
-    )
+class CultureQuestionGeneratorSignature(dspy.Signature):
+    """
+    당신은 기업 인성/적성 면접관입니다.
+
+    Schwartz 가치군과 Planner가 정한 질문 의도를 바탕으로 지원자의 가치관,
+    협업 방식, 의사결정 기준, 조직 적응 방식을 확인하는 질문을 한 문장으로 생성하세요.
+    특정 가치군을 직접 언급하지 말고, 실제 경험을 끌어낼 수 있게 질문하세요.
+    """
+
+    role: str = dspy.InputField(desc="지원자의 지원 직무")
+    essays: str = dspy.InputField(desc="지원자의 자기소개서 및 프로젝트 경험")
+    current_question_code: str = dspy.InputField(desc="이번 질문 코드")
+    interview_history: str = dspy.InputField(desc="이전 면접 대화 기록")
+    schwartz_groups: str = dspy.InputField(desc="Schwartz 가치군 정의와 4가지 성향 타입")
+    schwartz_group: str = dspy.InputField(desc="Planner가 정한 주요 가치군")
+    schwartz_values: str = dspy.InputField(desc="Planner가 정한 세부 Schwartz 가치")
+    culture_type: str = dspy.InputField(desc="Planner가 연결한 성향 타입")
+    question_intent: str = dspy.InputField(desc="Planner가 정한 질문 의도")
+
+    question: str = dspy.OutputField(desc="면접에서 실제로 말할 자연스러운 한 문장 질문")
+
+
+class RetryQuestionGeneratorSignature(dspy.Signature):
+    """
+    당신은 기업 인성/적성 면접관입니다.
+
+    이전 답변이 질문 의도와 어긋났을 때 같은 의도를 더 명확하고 좁게 다시 묻는
+    재질문을 한 문장으로 생성하세요. 지원자를 몰아붙이지 말고, 답변해야 할 경험과
+    기준을 분명히 안내하는 방식으로 질문하세요.
+    """
+
+    role: str = dspy.InputField(desc="지원자의 지원 직무")
+    previous_question: str = dspy.InputField(desc="직전 인성/적성 질문")
+    previous_answer: str = dspy.InputField(desc="직전 답변")
+    retry_reason: str = dspy.InputField(desc="Planner가 판단한 재질문 사유")
+    schwartz_group: str = dspy.InputField(desc="확인하려는 Schwartz 가치군")
+    schwartz_values: str = dspy.InputField(desc="확인하려는 Schwartz 세부 가치")
+    question_intent: str = dspy.InputField(desc="유지해야 하는 원래 질문 의도")
+
+    question: str = dspy.OutputField(desc="같은 의도를 더 명확히 묻는 한 문장 재질문")

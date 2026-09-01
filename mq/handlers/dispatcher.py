@@ -52,8 +52,6 @@ from modules.extract import InterviewExtractionModule, SkillKeywordExtractionMod
 from modules.hardfilter import HardFilter
 from modules.interview import (
     Interview as InterviewQuestionManager,
-    question_code_for_state,
-    state_for_next_question,
 )
 from modules.normalize import normalize
 from modules.search import SoftMatch
@@ -747,10 +745,6 @@ async def _generate_interview_question(
     data = request_event.data
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
-    history = _last_interview_text(data.last_interview)
-
-    next_state = state_for_next_question(data.last_question_code)
-    next_code = question_code_for_state(next_state)
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
@@ -760,17 +754,8 @@ async def _generate_interview_question(
         name=data.applicant_name,
         user_id=data.applicant_id,
     )
-    question = await question_manager.generate_question_by_state(next_state, history)
+    next_code, question = await question_manager.generate_next_question(
+        data.last_question_code,
+        data.last_interview,
+    )
     return next_code, question
-
-
-def _last_interview_text(last_interview) -> str:
-    if last_interview is None:
-        return ""
-
-    parts = []
-    if last_interview.question:
-        parts.append(f"Q: {last_interview.question}")
-    if last_interview.answer:
-        parts.append(f"A: {last_interview.answer}")
-    return "\n".join(parts)

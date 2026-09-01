@@ -57,7 +57,8 @@ class InterviewRequest(BaseModel):
     user_id: int
     user_name: str
     session_id: Optional[int] = None
-    state: int
+    state: Optional[int] = None
+    last_question_code: Optional[str] = None
     job: str
     essays: Optional[str] = None
     role: str
@@ -66,7 +67,9 @@ class InterviewRequest(BaseModel):
 class InterviewResponse(BaseModel):
     session_id: int
     result: str
-    state: int
+    state: Optional[int] = None
+    question_code: Optional[str] = None
+    next_question_code: Optional[str] = None
 
 class InsertInterviewResultRequest(BaseModel):
     user_profile: UserProfile

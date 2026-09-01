@@ -100,7 +100,7 @@ async def interview(
         name=req.user_name, 
         user_id=req.user_id
     )
-    response = await IM.manager(req.interview_history, req.state)
+    response = await IM.manager(req.interview_history, req.state, req.last_question_code)
 
     return response
 
