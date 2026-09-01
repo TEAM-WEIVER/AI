@@ -224,22 +224,30 @@ class Interview:
         interview_history: list[InterviewHistoryEntry],
         state: int | str | None = None,
         last_question_code: Optional[str] = None,
+        asked_questions: str = "",
     ) -> InterviewResponse:
         if self.session_id is None:
             await self._run_sync_task(self._create_new_session)
 
         last_interview = interview_history[-1] if interview_history else None
         history_str = self._format_history(interview_history)
+        asked_questions = asked_questions or self._format_asked_questions_from_history(interview_history)
 
         if last_question_code is not None:
             question_code, final_question = await self.generate_next_question(
                 last_question_code,
                 last_interview,
                 history_str,
+                asked_questions,
             )
         else:
             current_code = question_code_for_state(0 if state is None else state)
-            final_question = await self.generate_question_by_code(current_code, last_interview, history_str)
+            final_question = await self.generate_question_by_code(
+                current_code,
+                last_interview,
+                history_str,
+                asked_questions,
+            )
             question_code = current_code
 
         next_code = next_regular_question_code(question_code)
@@ -256,6 +264,7 @@ class Interview:
         last_question_code: Optional[str],
         last_interview,
         interview_history: str = "",
+        asked_questions: str = "",
     ) -> tuple[str, str]:
         previous_question, previous_answer = self._last_interview_parts(last_interview)
         history_str = interview_history or self._format_last_interview(previous_question, previous_answer)
@@ -263,34 +272,58 @@ class Interview:
         if _can_retry_culture_answer(last_question_code):
             retry_code = _culture_retry_code(REGULAR_SLOT_BY_CODE[last_question_code].question_number)
             retry_slot = _slot_for_code(retry_code)
-            plan = await self._plan_question(retry_slot, previous_question, previous_answer, history_str)
+            plan = await self._plan_question(
+                retry_slot,
+                previous_question,
+                previous_answer,
+                history_str,
+                asked_questions,
+            )
             if self._as_bool(self._response_text(plan, "should_retry")):
-                question = await self._generate_retry_question(retry_slot, plan, previous_question, previous_answer)
+                question = await self._generate_retry_question(
+                    retry_slot,
+                    plan,
+                    previous_question,
+                    previous_answer,
+                    asked_questions,
+                )
                 return retry_code, question
 
         next_code = next_regular_question_code(last_question_code)
-        question = await self.generate_question_by_code(next_code, last_interview, history_str)
+        question = await self.generate_question_by_code(next_code, last_interview, history_str, asked_questions)
         return next_code, question
 
-    async def generate_question_by_state(self, state: int | str, history_str: str) -> str:
-        return await self.generate_question_by_code(question_code_for_state(state), None, history_str)
+    async def generate_question_by_state(self, state: int | str, history_str: str, asked_questions: str = "") -> str:
+        return await self.generate_question_by_code(question_code_for_state(state), None, history_str, asked_questions)
 
-    async def generate_question_by_code(self, question_code: str, last_interview=None, interview_history: str = "") -> str:
+    async def generate_question_by_code(
+        self,
+        question_code: str,
+        last_interview=None,
+        interview_history: str = "",
+        asked_questions: str = "",
+    ) -> str:
         if question_code == END_QUESTION_CODE:
             return "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
 
         slot = _slot_for_code(question_code)
         previous_question, previous_answer = self._last_interview_parts(last_interview)
-        plan = await self._plan_question(slot, previous_question, previous_answer, interview_history)
+        plan = await self._plan_question(
+            slot,
+            previous_question,
+            previous_answer,
+            interview_history,
+            asked_questions,
+        )
 
         if slot.phase == "technical":
-            question = await self._generate_technical_question(slot, plan, interview_history)
+            question = await self._generate_technical_question(slot, plan, interview_history, asked_questions)
             return f"{self._opening(slot)} {question}".strip()
 
         if slot.slot_type == "culture_retry":
-            return await self._generate_retry_question(slot, plan, previous_question, previous_answer)
+            return await self._generate_retry_question(slot, plan, previous_question, previous_answer, asked_questions)
 
-        question = await self._generate_culture_question(slot, plan, interview_history)
+        question = await self._generate_culture_question(slot, plan, interview_history, asked_questions)
         return f"{self._opening(slot)} {question}".strip()
 
     async def _plan_question(
@@ -299,6 +332,7 @@ class Interview:
         previous_question: str,
         previous_answer: str,
         interview_history: str,
+        asked_questions: str,
     ):
         planner = dspy.ChainOfThought(InterviewPlannerSignature)
         return await asyncio.wait_for(
@@ -310,13 +344,20 @@ class Interview:
                 slot_type=slot.slot_type,
                 previous_question=previous_question,
                 previous_answer=previous_answer,
+                asked_questions=asked_questions,
                 interview_history=interview_history,
                 schwartz_groups=SCHWARTZ_GROUPS,
             ),
             timeout=30.0,
         )
 
-    async def _generate_technical_question(self, slot: QuestionSlot, plan, interview_history: str) -> str:
+    async def _generate_technical_question(
+        self,
+        slot: QuestionSlot,
+        plan,
+        interview_history: str,
+        asked_questions: str,
+    ) -> str:
         generator = dspy.ChainOfThought(TechnicalQuestionGeneratorSignature)
         response = await asyncio.wait_for(
             self._run_sync_task(
@@ -325,6 +366,7 @@ class Interview:
                 essays=self.essays or "",
                 current_question_code=slot.code,
                 slot_type=slot.slot_type,
+                asked_questions=asked_questions,
                 interview_history=interview_history,
                 focus_topic=self._response_text(plan, "focus_topic"),
                 question_intent=self._response_text(plan, "question_intent"),
@@ -333,7 +375,13 @@ class Interview:
         )
         return self._clean_question(response.question)
 
-    async def _generate_culture_question(self, slot: QuestionSlot, plan, interview_history: str) -> str:
+    async def _generate_culture_question(
+        self,
+        slot: QuestionSlot,
+        plan,
+        interview_history: str,
+        asked_questions: str,
+    ) -> str:
         generator = dspy.ChainOfThought(CultureQuestionGeneratorSignature)
         response = await asyncio.wait_for(
             self._run_sync_task(
@@ -341,6 +389,7 @@ class Interview:
                 role=self.role or self.job,
                 essays=self.essays or "",
                 current_question_code=slot.code,
+                asked_questions=asked_questions,
                 interview_history=interview_history,
                 schwartz_groups=SCHWARTZ_GROUPS,
                 schwartz_group=self._response_text(plan, "schwartz_group"),
@@ -358,6 +407,7 @@ class Interview:
         plan,
         previous_question: str,
         previous_answer: str,
+        asked_questions: str,
     ) -> str:
         generator = dspy.ChainOfThought(RetryQuestionGeneratorSignature)
         response = await asyncio.wait_for(
@@ -366,6 +416,7 @@ class Interview:
                 role=self.role or self.job,
                 previous_question=previous_question,
                 previous_answer=previous_answer,
+                asked_questions=asked_questions,
                 retry_reason=self._response_text(plan, "retry_reason"),
                 schwartz_group=self._response_text(plan, "schwartz_group"),
                 schwartz_values=self._response_text(plan, "schwartz_values"),
@@ -392,6 +443,14 @@ class Interview:
             history.append(f"Q: {entry.question}")
             history.append(f"A: {entry.answer}")
         return "\n".join(history)
+
+    def _format_asked_questions_from_history(self, interview_history) -> str:
+        questions = []
+        for index, entry in enumerate(interview_history or [], start=1):
+            question = str(getattr(entry, "question", "") or "").strip()
+            if question:
+                questions.append(f"{index}. {question}")
+        return "\n".join(questions)
 
     def _last_interview_parts(self, last_interview) -> tuple[str, str]:
         if last_interview is None:

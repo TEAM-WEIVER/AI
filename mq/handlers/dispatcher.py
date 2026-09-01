@@ -743,8 +743,10 @@ async def _generate_interview_question(
     db: Session,
 ) -> tuple[str, str]:
     data = request_event.data
+    session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
+    asked_questions = _asked_interview_questions(db, session_id, data.sequence)
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
@@ -757,5 +759,22 @@ async def _generate_interview_question(
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,
         data.last_interview,
+        asked_questions=asked_questions,
     )
     return next_code, question
+
+
+def _asked_interview_questions(db: Session, session_id: str, before_sequence: int) -> str:
+    questions = (
+        db.query(InterviewQuestion)
+        .filter(
+            InterviewQuestion.interview_session_id == session_id,
+            InterviewQuestion.sequence < before_sequence,
+        )
+        .order_by(InterviewQuestion.sequence.asc())
+        .all()
+    )
+    return "\n".join(
+        f"{question.sequence}. [{question.question_code}] {question.question}"
+        for question in questions
+    )
