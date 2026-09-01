@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Iterable, Optional
+from typing import Iterable
 
 import aio_pika
 from sqlalchemy.orm import Session
@@ -52,7 +52,6 @@ from modules.extract import InterviewExtractionModule, SkillKeywordExtractionMod
 from modules.hardfilter import HardFilter
 from modules.interview import (
     Interview as InterviewQuestionManager,
-    phase_for_next_question,
 )
 from modules.normalize import normalize
 from modules.search import SoftMatch
@@ -748,12 +747,6 @@ async def _generate_interview_question(
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
-    asked_phase_questions = _asked_interview_questions(
-        db,
-        session_id,
-        data.sequence,
-        phase=phase_for_next_question(data.last_question_code),
-    )
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
@@ -767,27 +760,20 @@ async def _generate_interview_question(
         data.last_question_code,
         data.last_interview,
         asked_questions=asked_questions,
-        asked_phase_questions=asked_phase_questions,
     )
     return next_code, question
 
 
-def _asked_interview_questions(
-    db: Session,
-    session_id: str,
-    before_sequence: int,
-    phase: Optional[str] = None,
-) -> str:
-    query = db.query(InterviewQuestion).filter(
-        InterviewQuestion.interview_session_id == session_id,
-        InterviewQuestion.sequence < before_sequence,
+def _asked_interview_questions(db: Session, session_id: str, before_sequence: int) -> str:
+    questions = (
+        db.query(InterviewQuestion)
+        .filter(
+            InterviewQuestion.interview_session_id == session_id,
+            InterviewQuestion.sequence < before_sequence,
+        )
+        .order_by(InterviewQuestion.sequence.asc())
+        .all()
     )
-    if phase == "technical":
-        query = query.filter(InterviewQuestion.question_code.like("S_%"))
-    elif phase == "culture":
-        query = query.filter(InterviewQuestion.question_code.like("C_%"))
-
-    questions = query.order_by(InterviewQuestion.sequence.asc()).all()
     return "\n".join(
         f"{question.sequence}. [{question.question_code}] {question.question}"
         for question in questions
