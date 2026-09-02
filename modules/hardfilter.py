@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from signatures.hardfilter import hardFilterSignature
 from models.database import ApplicantProfile
 from models.hardfilter import HardFilteringResult
+from modules.llm import use_fast_lm
 
 class HardFilter:
     extractor = dspy.Predict(hardFilterSignature)
@@ -24,12 +25,13 @@ class HardFilter:
         if user_profile is None:
             return False, "지원자 프로필 없음"
         
-        response = HardFilter.extractor(
-            requirements=self.requirements,
-            education=self._education_text(user_profile.educations),
-            experiences=self._experience_text(user_profile.experiences),
-            certifications=", ".join(user_profile.certifications or [])
-        )
+        with use_fast_lm():
+            response = HardFilter.extractor(
+                requirements=self.requirements,
+                education=self._education_text(user_profile.educations),
+                experiences=self._experience_text(user_profile.experiences),
+                certifications=", ".join(user_profile.certifications or [])
+            )
         return response.is_match, response.reason
     
     def run(self) -> list[HardFilteringResult]:

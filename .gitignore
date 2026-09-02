@@ -10,5 +10,6 @@ venv/
 docker-compose.local.yaml
 Dockerfile.local
 .env.local
+.env.prod
 
 *.db

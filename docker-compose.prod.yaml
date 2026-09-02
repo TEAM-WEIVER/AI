@@ -1,0 +1,53 @@
+version: "3.9"
+
+services:
+  weiver-ai:
+    image: ddcdi/weiver-ai:${IMAGE_TAG:-latest}
+    container_name: weiver-ai
+
+    ports:
+      - "8000:8000"
+
+    env_file:
+      - .env
+
+    volumes:
+      - ./logs:/app/logs
+
+    command: >
+          sh -c "uvicorn main:app --host 0.0.0.0 --port 8000 > /app/logs/fastapi.log 2>&1"
+    
+    networks:
+      - weiver-net
+    restart: always
+
+
+  weiver-ai-postgres:
+    image: pgvector/pgvector:pg18
+    container_name: weiver-ai-postgres
+    environment:
+      POSTGRES_DB: ${AI_POSTGRES_DB:-weiver}
+      POSTGRES_USER: ${AI_POSTGRES_USER:-weiver_ai}
+      POSTGRES_PASSWORD: ${AI_POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - weiver-ai-postgres-data:/var/lib/postgresql
+    networks:
+      weiver-net:
+        aliases:
+          - weiver-ai-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AI_POSTGRES_USER:-weiver_ai} -d ${AI_POSTGRES_DB:-weiver}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+
+volumes:
+  weiver-ai-postgres-data:
+
+networks:
+  weiver-net:
+    external: true
+    name: weiver-net

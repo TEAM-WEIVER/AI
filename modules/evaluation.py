@@ -6,6 +6,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 from signatures.evaluation import *
 from models.evaluation import EvaluationResult, CriterionSummary, FinalReport
 from models.debug_sehemas import InterviewData
+from modules.llm import use_reasoning_lm
 
 class EvalModule:
     ALL_CRITERIA = [
@@ -115,7 +116,8 @@ class DynamicEvalModule(dspy.Module):
     # 개별 평가에 대한 재시도 로직
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
     def _safe_execute(self, module: dspy.Module, question: str, answer: str):
-        return module(question=question, answer=answer)
+        with use_reasoning_lm():
+            return module(question=question, answer=answer)
 
     def forward_single_criterion(self, criterion: str, question: str, answer: str) -> EvaluationResult:
         """단일 기준에 대한 평가 수행 및 에러 격리"""

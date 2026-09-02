@@ -13,6 +13,7 @@ from signatures.interview import (
 )
 from models.schemas import InterviewResponse, InterviewHistoryEntry
 from models.database import InterviewSession
+from modules.llm import use_fast_lm, use_reasoning_lm
 
 
 TECHNICAL_MAIN_QUESTION_COUNT = 3
@@ -367,7 +368,8 @@ class Interview:
     ):
         planner = dspy.ChainOfThought(InterviewPlannerSignature)
         return await asyncio.wait_for(
-            self._run_sync_task(
+            self._run_lm_task(
+                use_reasoning_lm,
                 planner,
                 role=self.role or self.job,
                 essays=self.essays or "",
@@ -391,7 +393,8 @@ class Interview:
     ) -> str:
         generator = dspy.ChainOfThought(TechnicalQuestionGeneratorSignature)
         response = await asyncio.wait_for(
-            self._run_sync_task(
+            self._run_lm_task(
+                use_fast_lm,
                 generator,
                 role=self.role or self.job,
                 essays=self.essays or "",
@@ -415,7 +418,8 @@ class Interview:
     ) -> str:
         generator = dspy.ChainOfThought(CultureQuestionGeneratorSignature)
         response = await asyncio.wait_for(
-            self._run_sync_task(
+            self._run_lm_task(
+                use_fast_lm,
                 generator,
                 role=self.role or self.job,
                 essays=self.essays or "",
@@ -442,7 +446,8 @@ class Interview:
     ) -> str:
         generator = dspy.ChainOfThought(RetryQuestionGeneratorSignature)
         response = await asyncio.wait_for(
-            self._run_sync_task(
+            self._run_lm_task(
+                use_fast_lm,
                 generator,
                 role=self.role or self.job,
                 previous_question=previous_question,
@@ -515,3 +520,10 @@ class Interview:
 
     async def _run_sync_task(self, func, *args, **kwargs):
         return await asyncio.to_thread(func, *args, **kwargs)
+
+    async def _run_lm_task(self, lm_context, func, *args, **kwargs):
+        def run():
+            with lm_context():
+                return func(*args, **kwargs)
+
+        return await asyncio.to_thread(run)
