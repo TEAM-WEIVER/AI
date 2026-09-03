@@ -184,12 +184,44 @@ def transition_issue(issue_key: str, state_name: str) -> None:
         print(f"{issue_key} already in {state_name}")
         return
 
-    states = issue["team"]["states"]["nodes"]
-    state = next((item for item in states if item["name"].lower() == state_name.lower()), None)
+    state = find_state(issue, state_name)
     if not state:
-        available = ", ".join(item["name"] for item in states)
+        available = ", ".join(item["name"] for item in issue["team"]["states"]["nodes"])
         raise SystemExit(f"Linear 상태를 찾을 수 없습니다: {state_name}. 사용 가능: {available}")
 
+    update_issue_state(issue_key, state["id"])
+
+
+def find_state(issue: dict, state_name: str) -> dict | None:
+    return next(
+        (item for item in issue["team"]["states"]["nodes"] if item["name"].lower() == state_name.lower()),
+        None,
+    )
+
+
+def find_completed_state(issue: dict) -> dict:
+    states = issue["team"]["states"]["nodes"]
+    preferred_state = os.getenv("LINEAR_DONE_STATE", "Done")
+    preferred = next(
+        (
+            item
+            for item in states
+            if item["type"] == "completed" and item["name"].lower() == preferred_state.lower()
+        ),
+        None,
+    )
+    if preferred:
+        return preferred
+
+    completed = next((item for item in states if item["type"] == "completed"), None)
+    if completed:
+        return completed
+
+    available = ", ".join(f"{item['name']}({item['type']})" for item in states)
+    raise SystemExit(f"Linear 완료 상태를 찾을 수 없습니다. 사용 가능: {available}")
+
+
+def update_issue_state(issue_key: str, state_id: str) -> None:
     data = graphql(
         """
         mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
@@ -204,7 +236,7 @@ def transition_issue(issue_key: str, state_name: str) -> None:
           }
         }
         """,
-        {"id": issue_key, "input": {"stateId": state["id"]}},
+        {"id": issue_key, "input": {"stateId": state_id}},
     )
     payload = data["issueUpdate"]
     if not payload["success"]:
@@ -213,26 +245,13 @@ def transition_issue(issue_key: str, state_name: str) -> None:
 
 
 def close_issue(issue_key: str) -> None:
-    data = graphql(
-        """
-        mutation CloseIssue($id: String!) {
-          issueClose(id: $id) {
-            success
-            issue {
-              identifier
-              state {
-                name
-              }
-            }
-          }
-        }
-        """,
-        {"id": issue_key},
-    )
-    payload = data["issueClose"]
-    if not payload["success"]:
-        raise SystemExit(f"{issue_key} 완료 처리에 실패했습니다.")
-    print(f"{payload['issue']['identifier']} -> {payload['issue']['state']['name']}")
+    issue = get_issue(issue_key)
+    if issue["state"]["type"] == "completed":
+        print(f"{issue_key} already completed: {issue['state']['name']}")
+        return
+
+    state = find_completed_state(issue)
+    update_issue_state(issue_key, state["id"])
 
 
 def attach_pr(issue_key: str, pr_url: str, pr_title: str) -> None:

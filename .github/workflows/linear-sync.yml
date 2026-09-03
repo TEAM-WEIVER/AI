@@ -59,4 +59,5 @@ jobs:
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           LINEAR_TEAM_KEY: WEI
+          LINEAR_DONE_STATE: Done
         run: python3 .github/scripts/linear_issue.py close --issue-key "${{ steps.linear.outputs.issue_key }}"
