@@ -49,7 +49,7 @@ PR이 열리면 다음 체크가 실행된다.
 - `Weiver AI Pull Request Checks`: `WEI-숫자` 포함 여부와 unit test 확인
 - `Linear PR Sync`: 실제 Linear 이슈 존재 여부 확인, PR 링크 첨부, `In Review` 이동
 
-PR이 merge되면 `Linear PR Sync`가 Linear 이슈를 완료 처리한다.
+PR이 merge되면 `Linear PR Sync`가 Linear 이슈를 `Done` 상태로 이동해 완료 처리한다.
 
 ## 팀 공유 규칙
 
