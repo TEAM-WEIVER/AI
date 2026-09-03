@@ -1,11 +1,11 @@
 ## Linear 이슈
 
-<!-- 필수: WEV-15처럼 Linear 이슈 키를 넣어주세요. -->
+<!-- 필수: WEI-15처럼 Linear 이슈 키를 넣어주세요. -->
 <!-- 링크의 workspace slug가 다르면 weiver 부분만 실제 Linear 주소에 맞게 바꿔주세요. -->
 
-- 이슈: `WEV-`
-- 링크: https://linear.app/weiver/issue/WEV-
-- 자동 연결: Closes WEV-
+- 이슈: `WEI-`
+- 링크: https://linear.app/weiver/issue/WEI-
+- 자동 연결: Closes WEI-
 
 ## 작업 요약
 

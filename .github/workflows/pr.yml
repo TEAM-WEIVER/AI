@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate WEV issue reference
+      - name: Validate WEI issue reference
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -27,8 +27,8 @@ jobs:
           $PR_BRANCH
           $PR_BODY"
 
-          if [[ ! "$combined" =~ WEV-[0-9]+ ]]; then
-            echo "Pull requests must reference a Linear issue key like WEV-15."
+          if [[ ! "$combined" =~ WEI-[0-9]+ ]]; then
+            echo "Pull requests must reference a Linear issue key like WEI-15."
             echo "Add it to the branch name, PR title, or PR body so Linear can link this work."
             exit 1
           fi

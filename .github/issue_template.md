@@ -6,14 +6,14 @@ labels: ''
 assignees: ''
 ---
 
-> 앞으로 작업 관리는 Linear `WEIVER` 팀의 `WEV-숫자` 이슈를 기준으로 한다.
+> 앞으로 작업 관리는 Linear `Weiver` 팀의 `WEI-숫자` 이슈를 기준으로 한다.
 > GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때만 사용한다.
 
 ## Linear Issue
 
-<!-- 예: WEV-15. 아직 없으면 Linear에서 먼저 생성한 뒤 연결해주세요. -->
+<!-- 예: WEI-15. 아직 없으면 Linear에서 먼저 생성한 뒤 연결해주세요. -->
 
-WEV-
+WEI-
 
 ## Type
 

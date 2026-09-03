@@ -4,14 +4,14 @@
 
 코드 변경 작업은 Linear Issue 단위로 진행한다.
 
-Linear 팀은 `WEIVER`, 이슈 키는 `WEV-숫자` 형식을 사용한다.
+Linear 팀은 `Weiver`, 이슈 키는 `WEI-숫자` 형식을 사용한다.
 GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때만 사용한다.
 
 브랜치명은 Linear 이슈 키를 포함한다.
 
 예:
-- `feat/WEV-15-rabbitmq-integration-test`
-- `fix/WEV-16-spark-ai-event-timeout`
+- `feat/WEI-15-rabbitmq-integration-test`
+- `fix/WEI-16-spark-ai-event-timeout`
 
 ## Commit
 
@@ -19,7 +19,7 @@ GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때
 
 예:
 
-`WEV-15 Add RabbitMQ integration test`
+`WEI-15 Add RabbitMQ integration test`
 
 ## Finish workflow
 
@@ -31,7 +31,7 @@ GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때
 ./.github/scripts/finish-branch.sh
 ```
 
-PR 제목, 본문, 브랜치명 중 하나에는 반드시 `WEV-숫자`가 있어야 한다.
+PR 제목, 본문, 브랜치명 중 하나에는 반드시 `WEI-숫자`가 있어야 한다.
 GitHub Actions는 PR마다 Linear 이슈 키와 unit test를 확인한다.
 
 ## Merge workflow

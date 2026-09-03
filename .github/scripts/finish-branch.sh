@@ -4,7 +4,7 @@ set -euo pipefail
 BRANCH="${1:-$(git branch --show-current)}"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 LINEAR_WORKSPACE_SLUG="${LINEAR_WORKSPACE_SLUG:-weiver}"
-LINEAR_KEY_REGEX='WEV-[0-9]+'
+LINEAR_KEY_REGEX='WEI-[0-9]+'
 
 if [ "$BRANCH" = "$BASE_BRANCH" ]; then
   echo "$BASE_BRANCH 에서는 실행할 수 없습니다."
@@ -19,7 +19,7 @@ fi
 LINEAR_KEY="$(printf '%s\n' "$BRANCH" | grep -Eo "$LINEAR_KEY_REGEX" | head -n 1 || true)"
 
 if [ -z "$LINEAR_KEY" ]; then
-  echo "브랜치명에 Linear 이슈 키가 필요합니다. 예: feat/WEV-15-rabbitmq-integration-test"
+  echo "브랜치명에 Linear 이슈 키가 필요합니다. 예: feat/WEI-15-rabbitmq-integration-test"
   exit 1
 fi
 
