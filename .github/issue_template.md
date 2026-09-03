@@ -1,10 +1,19 @@
 ---
-name: 작업 이슈
-about: 기능 개발 / 버그 수정 / 문서 / 설정 작업용 기본 템플릿
-title: "[TYPE] "
+name: Legacy GitHub issue
+about: Linear로 옮기기 전 임시로만 사용하는 GitHub Issue 템플릿
+title: "[LEGACY] "
 labels: ''
 assignees: ''
 ---
+
+> 앞으로 작업 관리는 Linear `WEIVER` 팀의 `WEV-숫자` 이슈를 기준으로 한다.
+> GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때만 사용한다.
+
+## Linear Issue
+
+<!-- 예: WEV-15. 아직 없으면 Linear에서 먼저 생성한 뒤 연결해주세요. -->
+
+WEV-
 
 ## Type
 
@@ -12,6 +21,8 @@ assignees: ''
 - [ ] fix
 - [ ] docs
 - [ ] chore
+- [ ] test
+- [ ] infra
 
 ## 담당자
 

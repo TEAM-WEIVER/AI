@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 BRANCH="${1:-$(git branch --show-current)}"
+BASE_BRANCH="${BASE_BRANCH:-main}"
+LINEAR_KEY_REGEX='WEV-[0-9]+'
 
-if [ "$BRANCH" = "main" ]; then
-  echo "main에서는 실행할 수 없습니다."
+if [ "$BRANCH" = "$BASE_BRANCH" ]; then
+  echo "$BASE_BRANCH 에서는 실행할 수 없습니다."
   exit 1
 fi
 
@@ -13,19 +15,34 @@ if ! git diff-index --quiet HEAD --; then
   exit 1
 fi
 
-echo "작업 브랜치: $BRANCH"
+LINEAR_KEY="$(printf '%s\n' "$BRANCH" | grep -Eo "$LINEAR_KEY_REGEX" | head -n 1 || true)"
 
-git push origin "$BRANCH"
-
-git switch main
-git pull --ff-only origin main
-git merge "$BRANCH"
-git push origin main
-
-git branch -d "$BRANCH"
-
-if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-  git push origin --delete "$BRANCH"
+if [ -z "$LINEAR_KEY" ]; then
+  echo "브랜치명에 Linear 이슈 키가 필요합니다. 예: feat/WEV-15-rabbitmq-integration-test"
+  exit 1
 fi
 
-echo "완료: $BRANCH → main"
+echo "작업 브랜치: $BRANCH"
+echo "Linear Issue: $LINEAR_KEY"
+
+git push -u origin "$BRANCH"
+
+if ! command -v gh >/dev/null 2>&1; then
+  echo "GitHub CLI(gh)가 없어 PR을 자동 생성하지 못했습니다."
+  echo "다음 명령으로 PR을 생성하세요:"
+  echo "gh pr create --base \"$BASE_BRANCH\" --head \"$BRANCH\" --title \"$LINEAR_KEY ${BRANCH#*/}\" --body \"Closes $LINEAR_KEY\""
+  exit 0
+fi
+
+if gh pr view "$BRANCH" >/dev/null 2>&1; then
+  echo "이미 열린 PR이 있습니다."
+  gh pr view "$BRANCH" --json url --jq .url
+else
+  gh pr create \
+    --base "$BASE_BRANCH" \
+    --head "$BRANCH" \
+    --title "$LINEAR_KEY ${BRANCH#*/}" \
+    --body "Closes $LINEAR_KEY"
+fi
+
+echo "완료: $BRANCH → PR 생성"
