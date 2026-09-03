@@ -1,0 +1,50 @@
+name: Weiver AI Pull Request Checks
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    types: [ opened, edited, synchronize, reopened, ready_for_review ]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  linear-reference:
+    name: Require Linear issue key
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate WEI issue reference
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+
+          combined="$PR_TITLE
+          $PR_BRANCH
+          $PR_BODY"
+
+          if [[ ! "$combined" =~ WEI-[0-9]+ ]]; then
+            echo "Pull requests must reference a Linear issue key like WEI-15."
+            echo "Add it to the branch name, PR title, or PR body so Linear can link this work."
+            exit 1
+          fi
+
+  tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        run: python -m unittest discover -s tests
