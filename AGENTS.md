@@ -1,4 +1,4 @@
-# AGENT.md
+# AGENTS.md
 
 ## Project Overview
 
@@ -29,7 +29,7 @@ PostgreSQL + pgvector로 임베딩 기반 유사도 검색을 지원한다.
 
 ## Docker 환경
 
-### 서비스 구성 (`docker-compose.local.yaml`)
+### Local service 구성 (`docker-compose.local.yaml`)
 
 | 서비스           | 컨테이너 이름                  | 포트                          | 설명                        |
 |------------------|-------------------------------|-------------------------------|-----------------------------|
@@ -45,19 +45,19 @@ PostgreSQL + pgvector로 임베딩 기반 유사도 검색을 지원한다.
 
 ```bash
 # 전체 스택 실행
-docker compose up --build
+docker compose -f docker-compose.local.yaml up --build
 
 # 백그라운드 실행
-docker compose up -d --build
+docker compose -f docker-compose.local.yaml up -d --build
 
 # 로그 확인
-docker compose logs -f weiver-ai
+docker compose -f docker-compose.local.yaml logs -f weiver-ai
 
 # 종료
-docker compose down
+docker compose -f docker-compose.local.yaml down
 
 # DB 초기화 포함 종료
-docker compose down -v
+docker compose -f docker-compose.local.yaml down -v
 ```
 
 ### 컨테이너 내부 접속
@@ -94,16 +94,74 @@ AWS_SECRET_ACCESS_KEY=...
 AWS_DEFAULT_REGION=ap-northeast-2
 ```
 
+### Production service 구성 (`docker-compose.prod.yaml`)
+
+| 서비스                | 컨테이너 이름             | 포트                         | 설명                         |
+|-----------------------|---------------------------|------------------------------|------------------------------|
+| `weiver-ai`           | `weiver-ai`               | 8000                         | FastAPI AI 서버              |
+| `weiver-ai-postgres`  | `weiver-ai-postgres`      | 127.0.0.1:5433 -> 5432       | PostgreSQL + pgvector        |
+
+- 네트워크: 외부 Docker 네트워크 `weiver-net`을 사용한다.
+- 이미지: `ddcdi/weiver-ai:${IMAGE_TAG:-latest}`를 사용한다.
+- 로그: `./logs:/app/logs` 볼륨에 `fastapi.log`를 기록한다.
+- `docker-compose.prod.yaml`의 `weiver-ai` 서비스는 현재 `env_file: .env`를 읽는다.
+- 레포에 있는 `.env.prod`를 운영 환경 파일로 사용할 때는 실행 전에 배포 호스트에서 `.env`로 복사하거나, compose의 `env_file`을 `.env.prod`로 바꾸는 의도를 명확히 남긴다.
+- `.env`, `.env.local`, `.env.prod`에는 비밀값이 들어갈 수 있으므로 커밋하지 않는다.
+
+### Production environment variables
+
+운영 환경에는 최소한 아래 값들이 필요하다.
+
+```env
+IMAGE_TAG=latest
+
+DATABASE_URL=postgresql+psycopg2://weiver_ai:<password>@weiver-ai-db:5432/weiver
+AI_POSTGRES_DB=weiver
+AI_POSTGRES_USER=weiver_ai
+AI_POSTGRES_PASSWORD=<password>
+
+RABBITMQ_URL=amqp://<user>:<password>@<rabbitmq-host>:5672/
+
+OPENAI_API_KEY=sk-...
+LITELLM_MODEL=gpt-4o
+
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_DEFAULT_REGION=ap-northeast-2
+```
+
+### Production 실행 명령
+
+```bash
+# 외부 네트워크가 없으면 먼저 생성
+docker network create weiver-net
+
+# .env 파일을 사용하는 현재 compose 기준
+docker compose -f docker-compose.prod.yaml up -d
+
+# .env.prod를 운영 파일로 사용할 때는 먼저 배포 호스트에서 .env로 준비
+cp .env.prod .env
+docker compose --env-file .env -f docker-compose.prod.yaml up -d
+
+# 로그 확인
+docker compose -f docker-compose.prod.yaml logs -f weiver-ai
+
+# 종료
+docker compose -f docker-compose.prod.yaml down
+```
+
 ---
 
 ## Project Structure
 
 ```
 .
-├── AGENT.md
+├── AGENTS.md
 ├── Dockerfile.local             # 로컬 개발용 Dockerfile
-├── docker-compose.yml           # 로컬 전체 스택 정의
+├── docker-compose.local.yaml    # 로컬 전체 스택 정의
+├── docker-compose.prod.yaml     # 운영 배포 스택 정의
 ├── .env.local                   # 로컬 환경변수 (git 제외)
+├── .env.prod                    # 운영 환경변수 (git 제외)
 ├── requirements.txt
 │
 ├── database.py                  # DB 세션 / 엔진 초기화
@@ -184,6 +242,63 @@ AWS_DEFAULT_REGION=ap-northeast-2
 - pgvector 컬럼 타입: `Vector()` (모델 차원에 맞게 조정)
 - 임베딩 생성: `sentence-transformers` 사용
 - 유사도: cosine distance (`<=>` 연산자)
+
+---
+
+## Git Workflow
+
+### Issue workflow
+
+코드 변경 작업은 Linear Issue 단위로 진행한다.
+
+Linear 팀은 `Weiver`, 이슈 키는 `WEI-숫자` 형식을 사용한다.
+GitHub Issue는 외부 리포트나 Linear 이전 작업을 임시 기록할 때만 사용한다.
+
+브랜치명은 Linear 이슈 키를 포함한다.
+
+예:
+- `feat/WEI-15-rabbitmq-integration-test`
+- `fix/WEI-16-spark-ai-event-timeout`
+
+새 작업을 시작할 때 Linear 이슈가 없으면 먼저 생성한다.
+
+```bash
+LINEAR_API_KEY=... ./.github/scripts/start-linear-work.sh "RabbitMQ 통합 테스트" feat
+```
+
+### Commit
+
+커밋 메시지나 PR 본문에는 Linear 이슈 키를 포함한다.
+
+예:
+
+`WEI-15 Add RabbitMQ integration test`
+
+### Finish workflow
+
+작업이 완료되면 PR을 생성한다.
+
+프로젝트의 다음 스크립트는 현재 브랜치를 push하고 GitHub PR을 생성한다.
+
+```bash
+./.github/scripts/finish-branch.sh
+```
+
+PR 제목, 본문, 브랜치명 중 하나에는 반드시 `WEI-숫자`가 있어야 한다.
+GitHub Actions는 PR마다 Linear 이슈 키, 실제 Linear 이슈 존재 여부, unit test를 확인한다.
+
+### Merge workflow
+
+PR review와 CI가 끝난 뒤 GitHub에서 merge한다.
+`Linear PR Sync` workflow가 PR 생성/수정 시 Linear 이슈를 `In Review`로 이동하고, PR merge 시 Linear 이슈를 완료 처리한다.
+
+### Required secrets
+
+GitHub repository secret에 다음 값을 등록한다.
+
+- `LINEAR_API_KEY`: Linear API key. `Weiver` 팀 이슈 read/write 권한이 필요하다.
+
+로컬에서 스크립트로 Linear까지 동기화하려면 같은 값을 환경변수로 설정한다.
 
 ---
 

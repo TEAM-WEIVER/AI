@@ -18,6 +18,7 @@ from models.database import (
     UserEmbedding,
     UserSkillKeyword,
 )
+from models.extract import ExtractionCultureResult
 from models.event_queue import (
     ApplicantAnalysisCompletedData,
     ApplicantAnalysisCompletedEvent,
@@ -56,7 +57,7 @@ from modules.interview import (
 from modules.normalize import normalize
 from modules.search import SoftMatch
 from mq.producer import publish_event
-from services.worker import calculate_culture_embedding, calculate_skill_embedding
+from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
 
 
 eval_service = EvalModule()
@@ -413,19 +414,19 @@ async def handle_interview_report(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
+    transcript = db.query(InterviewTranscript).filter(
+        InterviewTranscript.interview_session_id == data.interview_session_id
+    ).one_or_none()
+    if transcript is None:
+        raise RuntimeError(
+            f"Transcript is not ready. interview_session_id={data.interview_session_id}"
+        )
+
     existing_report = db.query(InterviewReport).filter(
         InterviewReport.interview_session_id == data.interview_session_id
     ).one_or_none()
 
     if existing_report is None:
-        transcript = db.query(InterviewTranscript).filter(
-            InterviewTranscript.interview_session_id == data.interview_session_id
-        ).one_or_none()
-        if transcript is None:
-            raise RuntimeError(
-                f"Transcript is not ready. interview_session_id={data.interview_session_id}"
-            )
-
         profile = _get_profile_or_retry(db, data.applicant_id)
         skill_interview = _to_interview_data_from_dict(transcript.skill_interview)
         user_provided_tags, skill_tags = await _extract_and_store_skill_tags(
@@ -448,6 +449,14 @@ async def handle_interview_report(
         db.add(existing_report)
         db.commit()
 
+    culture_result = await _culture_result_for_report(
+        db=db,
+        applicant_id=data.applicant_id,
+        transcript=transcript,
+        applicant_name=existing_report.applicant_name,
+    )
+    culture_axis = calculate_culture_axis(culture_result)
+
     response_event = InterviewReportCompletedEvent(
         event_id=_new_event_id(),
         event_type=EventType.INTERVIEW_REPORT_COMPLETED,
@@ -460,6 +469,8 @@ async def handle_interview_report(
             skill_tags=existing_report.skill_tags,
             user_provided_tags=existing_report.user_provided_tags,
             evaluation=existing_report.evaluation,
+            extracted_culturefit=culture_result,
+            culture_axis=culture_axis,
         ),
     )
     await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
@@ -679,6 +690,51 @@ def _to_interview_data_from_dict(data: dict) -> InterviewData:
             Turn(question=turn.get("question", ""), answer=turn.get("answer", ""))
             for turn in data.get("turns", [])
         ]
+    )
+
+
+async def _culture_result_for_report(
+    db: Session,
+    applicant_id: int,
+    transcript: InterviewTranscript,
+    applicant_name: str | None,
+) -> ExtractionCultureResult:
+    culture_row = db.query(UserCulturefitEmbedding).filter(
+        UserCulturefitEmbedding.user_id == applicant_id
+    ).first()
+
+    if culture_row and culture_row.embedding is not None:
+        return _culture_result_from_embedding(culture_row.embedding)
+
+    culture_interview = _to_interview_data_from_dict(transcript.culture_interview)
+    culture_text, culture_vector, culture_result = await calculate_culture_embedding(culture_interview)
+    _upsert_user_culture_record(
+        db=db,
+        user_id=applicant_id,
+        user_name=applicant_name,
+        original_text=culture_text,
+        embedding=culture_vector,
+    )
+    db.commit()
+    return culture_result
+
+
+def _culture_result_from_embedding(embedding: Iterable[float]) -> ExtractionCultureResult:
+    values = [float(value) for value in embedding]
+    if len(values) != 10:
+        raise RuntimeError(f"Invalid culturefit embedding size. expected=10 actual={len(values)}")
+
+    return ExtractionCultureResult(
+        자기방향=values[0],
+        자극=values[1],
+        쾌락=values[2],
+        성취=values[3],
+        권력=values[4],
+        안전=values[5],
+        순응=values[6],
+        전통=values[7],
+        호의=values[8],
+        보편주의=values[9],
     )
 
 

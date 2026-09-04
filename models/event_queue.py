@@ -1,6 +1,7 @@
 from enum import Enum
 from typing import Generic, TypeVar, Optional, Annotated, Union, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, AwareDatetime, UUID4, TypeAdapter
+from models.extract import ExtractionCultureResult
 
 # 페이로드 제네릭 타입
 DataT = TypeVar('DataT')
@@ -166,6 +167,8 @@ class InterviewReportCompletedData(BaseModel):
     skill_tags: List[str]
     user_provided_tags: List[str]
     evaluation: Dict[str, Any] # criteria_summary, overall_score 등 복잡한 구조
+    extracted_culturefit: ExtractionCultureResult
+    culture_axis: Dict[str, float]
 
 class InterviewReportCompletedEvent(EventEnvelope[InterviewReportCompletedData]):
     event_type: Literal[EventType.INTERVIEW_REPORT_COMPLETED]
