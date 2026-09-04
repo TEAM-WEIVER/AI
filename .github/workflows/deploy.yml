@@ -4,6 +4,10 @@ on:
   push:
     branches: [ "main" ]
 
+concurrency:
+  group: deploy-main
+  cancel-in-progress: true
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -35,7 +39,8 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          no-cache: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ddcdi/weiver-ai:latest
             ddcdi/weiver-ai:${{ github.sha }}
@@ -54,15 +59,15 @@ jobs:
             # Docker Hub 이미지가 private이면 EC2에서도 로그인이 필요함
             echo "${{ secrets.DOCKER_PASSWORD }}" | sudo docker login -u "${{ secrets.DOCKER_USER_NAME }}" --password-stdin
 
-            # docker-compose.yml의 weiver-ai 서비스가 사용하는 최신 이미지 pull
-            sudo docker compose pull weiver-ai
+            # 배포 대상 커밋의 불변 태그를 명시적으로 pull
+            sudo IMAGE_TAG=${{ github.sha }} docker compose pull weiver-ai
 
-            # 의존 서비스는 건드리지 않고 weiver-ai 서비스만 최신 이미지로 강제 재생성
-            sudo docker compose up -d --no-deps --force-recreate --pull always weiver-ai
+            # 의존 서비스는 건드리지 않고 weiver-ai 서비스만 새 이미지로 재생성
+            sudo IMAGE_TAG=${{ github.sha }} docker compose up -d --no-deps weiver-ai
 
             # 실제 올라간 이미지 확인
-            sudo docker compose ps weiver-ai
-            sudo docker inspect --format='{{.Image}} {{.Config.Image}}' "$(sudo docker compose ps -q weiver-ai)"
+            sudo IMAGE_TAG=${{ github.sha }} docker compose ps weiver-ai
+            sudo docker inspect --format='{{.Image}} {{.Config.Image}}' "$(sudo IMAGE_TAG=${{ github.sha }} docker compose ps -q weiver-ai)"
 
             # 사용하지 않는 dangling image 정리
             sudo docker image prune -f
