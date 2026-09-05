@@ -9,7 +9,6 @@ dspy-ai
 boto3
 litellm
 numpy
-asyncio
 langchain
 langchain-core
 langchain-text-splitters
