@@ -79,6 +79,12 @@ class ApplicantProfileSyncCompletedEvent(EventEnvelope[ApplicantProfileSyncCompl
 
 class ApplicantAnalysisRequestedData(BaseModel):
     applicant_id: int
+    file_key: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=2048,
+        description="분석할 포트폴리오 PDF의 S3 객체 URL. 생략하면 기존 분석 결과를 유지합니다.",
+    )
 
 class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_REQUESTED]

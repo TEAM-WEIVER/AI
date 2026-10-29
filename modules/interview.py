@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+import json
 from typing import Optional
 
 import dspy
@@ -76,9 +77,11 @@ def _culture_retry_code(question_number: int, retry_number: int = 1) -> str:
     return f"C_{question_number:02d}_R{retry_number}"
 
 
-def _build_regular_slots() -> list[QuestionSlot]:
+def _build_regular_slots(technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> list[QuestionSlot]:
+    if not isinstance(technical_count,int) or isinstance(technical_count,bool) or not 1<=technical_count<=30:
+        raise ValueError("Technical question count must be between 1 and 30.")
     slots = []
-    for question_number in range(1, TECHNICAL_MAIN_QUESTION_COUNT + 1):
+    for question_number in range(1, technical_count + 1):
         slots.append(
             QuestionSlot(
                 code=_technical_code(question_number),
@@ -150,9 +153,10 @@ def _base_code_for_retry(question_code: str) -> Optional[str]:
     return None
 
 
-def _slot_for_code(question_code: str) -> QuestionSlot:
-    if question_code in REGULAR_SLOT_BY_CODE:
-        return REGULAR_SLOT_BY_CODE[question_code]
+def _slot_for_code(question_code: str, technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> QuestionSlot:
+    slots=REGULAR_SLOT_BY_CODE if technical_count==TECHNICAL_MAIN_QUESTION_COUNT else {s.code:s for s in _build_regular_slots(technical_count)}
+    if question_code in slots:
+        return slots[question_code]
 
     base_code = _base_code_for_retry(question_code)
     if base_code in REGULAR_SLOT_BY_CODE:
@@ -186,13 +190,19 @@ def question_code_for_state(state: int | str) -> str:
         raise ValueError(f"Interview state cannot be converted to question code: {state}") from exc
 
 
-def next_regular_question_code(last_question_code: Optional[str]) -> str:
+def next_regular_question_code(last_question_code: Optional[str], technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> str:
     if last_question_code is None:
         return REGULAR_SLOTS[0].code
 
     base_code = _base_code_for_retry(last_question_code) or last_question_code
+    if technical_count!=TECHNICAL_MAIN_QUESTION_COUNT:
+        slots=_build_regular_slots(technical_count)
+        mapping={s.code:slots[i+1].code if i+1<len(slots) else END_QUESTION_CODE for i,s in enumerate(slots)}
+        mapping[END_QUESTION_CODE]=END_QUESTION_CODE
+    else:
+        mapping=NEXT_REGULAR_CODE_BY_CODE
     try:
-        return NEXT_REGULAR_CODE_BY_CODE[base_code]
+        return mapping[base_code]
     except KeyError as exc:
         raise ValueError(f"Invalid interview question code: {last_question_code}") from exc
 
@@ -203,7 +213,13 @@ def legacy_state_for_code(question_code: str) -> int:
 
 
 class Interview:
-    def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int):
+    def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int,
+                 technical_question_count: int = TECHNICAL_MAIN_QUESTION_COUNT, starter_questions: Optional[list[dict]] = None):
+        _build_regular_slots(technical_question_count)
+        self.technical_question_count=technical_question_count
+        self.starter_questions=starter_questions or []
+        if self.starter_questions and len(self.starter_questions)!=technical_question_count:
+            raise ValueError("Starter selection and technical question count must match.")
         self.db = db
         self.job = job
         self.essays = essays
@@ -251,7 +267,7 @@ class Interview:
             )
             question_code = current_code
 
-        next_code = next_regular_question_code(question_code)
+        next_code = next_regular_question_code(question_code,self.technical_question_count)
         return InterviewResponse(
             result=final_question,
             state=legacy_state_for_code(next_code),
@@ -290,7 +306,7 @@ class Interview:
                 )
                 return retry_code, question
 
-        next_code = next_regular_question_code(last_question_code)
+        next_code = next_regular_question_code(last_question_code,self.technical_question_count)
         question = await self.generate_question_by_code(
             next_code,
             last_interview,
@@ -322,7 +338,10 @@ class Interview:
         if question_code == END_QUESTION_CODE:
             return "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
 
-        slot = _slot_for_code(question_code)
+        slot = _slot_for_code(question_code,self.technical_question_count)
+        starter=self._starter_for_slot(slot)
+        if slot.slot_type=="technical_main" and starter:
+            return f"{self._opening(slot)} {starter['question']}".strip()
         previous_question, previous_answer = self._last_interview_parts(last_interview)
         plan = await self._plan_question(
             slot,
@@ -380,6 +399,9 @@ class Interview:
                 asked_questions=asked_questions,
                 interview_history=interview_history,
                 schwartz_groups=SCHWARTZ_GROUPS,
+                portfolio_context=self._portfolio_context(slot),
+                starter_question=(self._starter_for_slot(slot) or {}).get("question",""),
+                starter_purpose=(self._starter_for_slot(slot) or {}).get("purpose",""),
             ),
             timeout=30.0,
         )
@@ -404,10 +426,28 @@ class Interview:
                 interview_history=interview_history,
                 focus_topic=self._response_text(plan, "focus_topic"),
                 question_intent=self._response_text(plan, "question_intent"),
+                portfolio_context=self._portfolio_context(slot),
+                starter_question=(self._starter_for_slot(slot) or {}).get("question",""),
+                starter_purpose=(self._starter_for_slot(slot) or {}).get("purpose",""),
             ),
             timeout=30.0,
         )
         return self._clean_question(response.question)
+
+    def _starter_for_slot(self,slot):
+        index=slot.question_number-1
+        return self.starter_questions[index] if slot.phase=="technical" and 0<=index<len(self.starter_questions) else None
+
+    def _portfolio_context(self,slot):
+        starter=self._starter_for_slot(slot)
+        if not starter:return ""
+        from modules.portfolio_context import ensure_context_budget
+        text=json.dumps({"group_id":starter.get("group_id",starter.get("project_id")),"project_title":starter["project_title"],
+                         "source_pages":starter.get("source_pages",[]),"warning_pages":starter["warning_pages"],
+                         "selection_reason":starter.get("selection_reason",{}),
+                         "project_text":starter["project_text"]},ensure_ascii=False)
+        ensure_context_budget(text)
+        return text
 
     async def _generate_culture_question(
         self,
@@ -522,8 +562,13 @@ class Interview:
         return await asyncio.to_thread(func, *args, **kwargs)
 
     async def _run_lm_task(self, lm_context, func, *args, **kwargs):
+        from modules.portfolio_context import ensure_context_budget
+        ensure_context_budget(*(v for v in kwargs.values() if isinstance(v,str)))
         def run():
-            with lm_context():
-                return func(*args, **kwargs)
+            try:
+                with lm_context():
+                    return func(*args, **kwargs)
+            except Exception:
+                raise RuntimeError("Interview model call failed.") from None
 
         return await asyncio.to_thread(run)

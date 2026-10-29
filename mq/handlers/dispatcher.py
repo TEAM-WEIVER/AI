@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -58,6 +59,7 @@ from modules.normalize import normalize
 from modules.search import SoftMatch
 from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
+from services.portfolio import prepare_portfolio, select_questions, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
 
 
 eval_service = EvalModule()
@@ -67,10 +69,9 @@ logger = logging.getLogger(__name__)
 async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.AbstractChannel):
     try:
         event = EventParser.validate_json(raw_body)
-    except Exception:
-        logger.exception(
-            "Failed to parse event message. raw_body=%s",
-            raw_body.decode("utf-8", errors="replace"),
+    except Exception as exc:
+        logger.warning(
+            "Failed to parse event message. error_type=%s", type(exc).__name__,
         )
         raise
 
@@ -226,7 +227,15 @@ async def handle_applicant_analysis(
     profile = _get_profile_or_retry(db, data.applicant_id)
     profile_text = _profile_text(profile)
 
+    analysis=await prepare_portfolio(db,data.applicant_id,request_event.event_id,data.file_key,profile_text,request_event.occurred_at)
+
     turns = _essay_turns(profile.essays, fallback_text=profile_text)
+    if analysis.source_kind!="profile":
+        turns.append(Turn(
+            question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?",
+            answer=analysis.portfolio_text,
+        ))
+        profile_text = f"{profile_text}\n\n{analysis.portfolio_text}"
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
     response_event = ApplicantAnalysisCompletedEvent(
@@ -306,11 +315,14 @@ async def handle_interview_question(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
+    assert_session_owner(db,data.applicant_id,data.interview_session_id)
     session_id = str(data.interview_session_id)
     saved_question = db.query(InterviewQuestion).filter(
         InterviewQuestion.interview_session_id == session_id,
         InterviewQuestion.sequence == data.sequence,
     ).one_or_none()
+    if saved_question is not None and saved_question.applicant_id!=data.applicant_id:
+        raise ValueError("Interview session owner mismatch.")
 
     if saved_question is None:
         next_code, question = await _generate_interview_question(request_event, db)
@@ -321,6 +333,7 @@ async def handle_interview_question(
             question_code=next_code,
             question=question,
             request_event_id=request_event.event_id,
+            source_context=question_source_context(db,data.applicant_id,session_id,next_code),
         )
         db.add(saved_question)
         db.commit()
@@ -347,6 +360,12 @@ async def handle_transcript_save(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
+    assert_session_owner(db,data.applicant_id,data.interview_session_id)
+    transcript = db.query(InterviewTranscript).filter(
+        InterviewTranscript.interview_session_id == data.interview_session_id
+    ).one_or_none()
+    if transcript is not None and transcript.applicant_id!=data.applicant_id:
+        raise ValueError("Interview session owner mismatch.")
     profile = _get_profile_or_retry(db, data.applicant_id)
     skill_interview = _to_interview_data(data.skill_interview.turns)
     culture_interview = _to_interview_data(data.culture_interview.turns)
@@ -364,15 +383,15 @@ async def handle_transcript_save(
         culture_task,
     )
 
-    transcript = db.query(InterviewTranscript).filter(
-        InterviewTranscript.interview_session_id == data.interview_session_id
-    ).one_or_none()
     if transcript is None:
         transcript = InterviewTranscript(
             interview_session_id=data.interview_session_id,
             applicant_id=data.applicant_id,
         )
         db.add(transcript)
+
+    if transcript.applicant_id!=data.applicant_id:
+        raise ValueError("Interview session owner mismatch.")
 
     transcript.skill_interview = skill_interview.model_dump()
     transcript.culture_interview = culture_interview.model_dump()
@@ -414,6 +433,7 @@ async def handle_interview_report(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
+    assert_session_owner(db,data.applicant_id,data.interview_session_id)
     transcript = db.query(InterviewTranscript).filter(
         InterviewTranscript.interview_session_id == data.interview_session_id
     ).one_or_none()
@@ -421,10 +441,14 @@ async def handle_interview_report(
         raise RuntimeError(
             f"Transcript is not ready. interview_session_id={data.interview_session_id}"
         )
+    if transcript.applicant_id!=data.applicant_id:
+        raise ValueError("Interview session owner mismatch.")
 
     existing_report = db.query(InterviewReport).filter(
         InterviewReport.interview_session_id == data.interview_session_id
     ).one_or_none()
+    if existing_report is not None and existing_report.applicant_id!=data.applicant_id:
+        raise ValueError("Interview session owner mismatch.")
 
     if existing_report is None:
         profile = _get_profile_or_retry(db, data.applicant_id)
@@ -434,8 +458,13 @@ async def handle_interview_report(
             data.applicant_id,
             skill_interview.turns,
         )
-        evaluation_report = await eval_service.run(skill_interview)
+        reference=evaluation_context(db,data.applicant_id,data.interview_session_id)
+        evaluation_report = await eval_service.run(skill_interview,portfolio_context=reference["portfolio_text"],question_contexts=reference["question_sources"])
         evaluation = evaluation_report.model_dump()
+        snapshot=deepcopy(reference)
+        snapshot.pop("portfolio_text",None)
+        for item in snapshot["question_sources"]:
+            if item.get("source"):item["source"].pop("project_text",None)
 
         existing_report = InterviewReport(
             interview_session_id=data.interview_session_id,
@@ -445,6 +474,7 @@ async def handle_interview_report(
             user_provided_tags=user_provided_tags,
             evaluation=evaluation,
             request_event_id=request_event.event_id,
+            context_snapshot=snapshot,
         )
         db.add(existing_report)
         db.commit()
@@ -802,6 +832,9 @@ async def _generate_interview_question(
     session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
+    context=await run_db_task(select_questions,db,data.applicant_id,session_id,essays)
+    starters=session_starters(db,context)
+    essays=context.profile_text
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
     question_manager = InterviewQuestionManager(
         db=db,
@@ -811,6 +844,8 @@ async def _generate_interview_question(
         role=data.role,
         name=data.applicant_name,
         user_id=data.applicant_id,
+        technical_question_count=context.technical_question_count,
+        starter_questions=starters,
     )
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,

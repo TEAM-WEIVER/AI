@@ -26,10 +26,10 @@ async def process_message(
                 await message.ack()
                 return # 루프 탈출
                 
-            except ValidationError as e:
+            except ValidationError:
                 db.rollback()
                 # [즉시 DLQ 오류] 필수 필드 누락, 파싱 실패 등
-                print(f"[Consumer] Parse Error! Sending to DLQ immediately. {e}")
+                print("[Consumer] Parse Error! Sending to DLQ immediately. error_type=ValidationError")
                 await message.reject(requeue=False) # x-dead-letter-exchange 설정에 의해 DLX로 이동
                 return
                 
