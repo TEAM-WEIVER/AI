@@ -13,3 +13,11 @@ Dockerfile.local
 .env.prod
 
 *.db
+
+# Local portfolios and benchmark artifacts can contain candidate information.
+/tests/
+benchmark-output/
+rendered/
+extracted/
+samples/
+benchmarks/portfolio_pdf/config.yaml

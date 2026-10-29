@@ -7,6 +7,9 @@ psycopg2-binary
 pgvector
 dspy-ai
 boto3
+pypdfium2>=5,<6
+Pillow>=11,<13
+psutil>=7,<8
 litellm
 numpy
 langchain

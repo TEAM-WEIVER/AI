@@ -5,7 +5,7 @@ import os
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-engine = create_engine(DATABASE_URL, echo=True)
+engine = create_engine(DATABASE_URL, echo=False, hide_parameters=True)
 
 @event.listens_for(engine, "connect")
 def connect(dbapi_connection, connection_record):

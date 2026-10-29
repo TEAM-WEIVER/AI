@@ -20,3 +20,11 @@ mlruns
 .ruff_cache
 .coverage
 htmlcov
+
+# Portfolio inputs and private benchmark output.
+tests
+benchmark-output
+rendered
+extracted
+samples
+benchmarks/portfolio_pdf/config.yaml
