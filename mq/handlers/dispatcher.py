@@ -58,6 +58,7 @@ from modules.normalize import normalize
 from modules.search import SoftMatch
 from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
+from services.portfolio import prepare_portfolio
 
 
 eval_service = EvalModule()
@@ -67,10 +68,9 @@ logger = logging.getLogger(__name__)
 async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.AbstractChannel):
     try:
         event = EventParser.validate_json(raw_body)
-    except Exception:
-        logger.exception(
-            "Failed to parse event message. raw_body=%s",
-            raw_body.decode("utf-8", errors="replace"),
+    except Exception as exc:
+        logger.warning(
+            "Failed to parse event message. error_type=%s", type(exc).__name__,
         )
         raise
 
@@ -226,7 +226,15 @@ async def handle_applicant_analysis(
     profile = _get_profile_or_retry(db, data.applicant_id)
     profile_text = _profile_text(profile)
 
+    analysis=await prepare_portfolio(db,data.applicant_id,request_event.event_id,data.file_key,profile_text,request_event.occurred_at)
+
     turns = _essay_turns(profile.essays, fallback_text=profile_text)
+    if analysis.source_kind!="profile":
+        turns.append(Turn(
+            question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?",
+            answer=analysis.portfolio_text,
+        ))
+        profile_text = f"{profile_text}\n\n{analysis.portfolio_text}"
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
     response_event = ApplicantAnalysisCompletedEvent(
