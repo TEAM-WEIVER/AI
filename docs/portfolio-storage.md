@@ -57,7 +57,7 @@ MQ의 `INTERVIEW_QUESTION_REQUESTED`에서도 같은 선택 경로를 사용하�
 
 선택 모델도 Luna이며 시작 질문 생성 경로와 별도의 호출 정책을 유지한다. JSONAdapter를 사용하고 제공자 타임아웃은 25초, SDK 재시도는 0이다. 요청 재전달 시 저장된 세션 선택을 재사용한다. 동시에 처음 도착한 요청들의 중복 선택 호출까지 제거하지는 않으며 저장은 첫 확정 결과를 따른다.
 
-선택 순간 기존 `interview_sessions.portfolio_context` JSONB에 질문·프로젝트 전문·근거·페이지 배열·프로필과 `flow_version: mixed_portfolio_v1`, `selection`(후보 ID, 선택 방식, 짧은 사유·근거 ID 또는 대체 사유)을 복사한다. 새 테이블이나 컬럼은 추가하지 않는다. 교체되는 그룹에 대한 FK가 없어 PDF 교체 후에도 진행 중인 면접의 문맥을 보존한다. 선택 중 교체가 발생해도 선택 시작 시 읽은 버전을 복사한다.
+선택 순간 `interview_sessions.portfolio_context` JSONB에 질문·프로젝트 전문·근거·페이지 배열·프로필과 `flow_version: mixed_portfolio_v1`, `selection`(후보 ID, 선택 방식, 짧은 사유·근거 ID 또는 대체 사유)을 복사한다. 면접 연결 migration이 기존 면접 테이블에 세션 식별자·문맥 컬럼을 준비하며 선택 메타데이터용 별도 테이블은 만들지 않는다. 교체되는 그룹에 대한 FK가 없어 PDF 교체 후에도 진행 중인 면접의 문맥을 보존한다. 선택 중 교체가 발생해도 선택 시작 시 읽은 버전을 복사한다.
 
 후보 읽기·LLM 비교 중에는 지원자 행 잠금을 잡지 않는다. 선택 저장 때만 잠금을 잡고 기존 세션을 재검사한다. MQ에서는 snapshot을 먼저 commit해 첫 실시간 질문 생성 중 잠금을 유지하지 않으며, 생성 실패 후 재시도도 같은 선택을 사용한다.
 
@@ -74,7 +74,12 @@ MQ의 `INTERVIEW_QUESTION_REQUESTED`에서도 같은 선택 경로를 사용하�
 
 ## 적용·검증
 
-`db/migrations/20261026_portfolio_groups.sql`을 새 워커 시작 전에 적용한다. `create_all()`은 기존 테이블 변경을 대신하지 않는다. 마이그레이션은 두 테이블·면접 snapshot 컬럼을 준비하고 재실행할 수 있다. 다섯 테이블 시제품 구조를 발견하면 자동 이관하지 않고 중단한다.
+새 워커 시작 전에 다음 migration을 순서대로 적용한다. `create_all()`은 기존 테이블 변경을 대신하지 않는다.
+
+1. `db/migrations/20261026_portfolio_groups.sql`: 기존 분석 PR의 두 분석 테이블. 다섯 테이블 시제품 구조를 발견하면 자동 이관하지 않고 중단한다.
+2. `db/migrations/20261102_portfolio_interview_context.sql`: 기존 면접 테이블에 외부 세션 ID·선택 전문·질문/리포트 문맥 컬럼을 추가한다.
+
+두 migration은 재실행할 수 있다. 이미 배포된 분석 migration의 내용은 유지한다.
 
 기존에 추적 중인 기본 면접 테스트는 원본을 유지한다. 새 포트폴리오 테스트와 로컬 확장본은 `tests/local/`, 실험 구현은 `tests/portfolio_lab/`, 비교 스크립트와 결과는 `tests/benchmarks/`, `tests/benchmark-output/`에 보관한다. `tests/` 전체에 Git/Docker ignore를 적용해 추가 테스트·개인 PDF·조사 결과는 커밋하지 않는다.
 

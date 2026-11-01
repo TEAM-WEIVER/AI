@@ -143,7 +143,7 @@ class DirectStarterQuestionPipeline:
         # promoted to personal implementation. Negated/learning claims likewise.
         if draft.question_intent=="experience_detail" and (draft.usage_scope!="self_used" or any(s["mixed"] for s in selected)):
             return self._fallback(project,"unsupported_personal_attribution",reference,catalog)
-        if draft.question_intent=="experience_detail" and ATTRIBUTION_CONFLICT.search(" ".join(s["text"] for s in selected)):
+        if draft.question_intent=="experience_detail" and ATTRIBUTION_CONFLICT.search(normalized_text(" ".join(s["text"] for s in selected))):
             return self._fallback(project,"conflicting_personal_attribution",reference,catalog)
         if draft.question_intent=="applicability_check" and draft.usage_scope!="listed_only":
             return self._fallback(project,"incompatible_question_intent",reference,catalog)

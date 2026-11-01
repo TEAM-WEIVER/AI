@@ -1,4 +1,4 @@
--- WEI-10: selected production schema (two portfolio tables + interview snapshots).
+-- WEI-10: selected production schema (two portfolio analysis tables).
 -- Apply before starting the new worker. Existing candidate data is retained.
 BEGIN;
 
@@ -12,21 +12,6 @@ DO $$ BEGIN
         RAISE EXCEPTION 'Unsupported prototype portfolio schema; convert it separately before applying this migration';
     END IF;
 END $$;
-
-ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS external_session_id VARCHAR(64);
-ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS portfolio_context JSONB;
-DO $$ BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'interview_sessions'::regclass
-          AND conname = 'interview_sessions_external_session_id_key'
-    ) THEN
-        ALTER TABLE interview_sessions ADD CONSTRAINT interview_sessions_external_session_id_key
-            UNIQUE (external_session_id);
-    END IF;
-END $$;
-ALTER TABLE interview_questions ADD COLUMN IF NOT EXISTS source_context JSONB;
-ALTER TABLE interview_reports ADD COLUMN IF NOT EXISTS context_snapshot JSONB;
 
 CREATE TABLE IF NOT EXISTS portfolio_groups (
     id VARCHAR(36) NOT NULL PRIMARY KEY,
