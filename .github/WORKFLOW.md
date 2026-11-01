@@ -42,6 +42,10 @@ LINEAR_API_KEY=... ./.github/scripts/start-linear-work.sh "RabbitMQ 통합 테�
 - `LINEAR_API_KEY`가 있으면 Linear 이슈에 PR 링크 첨부
 - `LINEAR_API_KEY`가 있으면 Linear 이슈를 `In Review`로 이동
 
+PR 본문은 `.github/PULL_REQUEST_TEMPLATE.md`에서 읽는다. 브랜치의 이슈 키·Linear 링크와
+`Summary`의 작업 요약만 자동으로 채우고 나머지 섹션·체크리스트·P-n 규칙은 그대로 유지한다.
+양식을 변경할 때는 템플릿 파일만 수정한다. 이미 열린 PR의 본문은 덮어쓰지 않는다.
+
 ## GitHub Actions
 
 PR이 열리면 다음 체크가 실행된다.
