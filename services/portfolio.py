@@ -13,6 +13,7 @@ from models.database import ApplicantProfile, InterviewQuestion, InterviewSessio
 from modules.portfolio_documents import document_from_text, extract_portfolio_document
 from modules.portfolio_projects import build_projects
 from modules.portfolio_starters import DirectStarterQuestionPipeline
+from modules.portfolio_selection import FLOW_VERSION, PortfolioQuestionPlanner, eligible_candidates
 
 
 class PortfolioSelectionError(ValueError):
@@ -33,6 +34,12 @@ class PortfolioInterviewContext:
     technical_question_count: int
     profile_text: str
     starters: list[dict]
+    flow_version: str | None = None
+    selection: dict | None = None
+
+    @property
+    def portfolio_question_number(self):
+        return 3 if self.flow_version == FLOW_VERSION and self.starters else None
 
     @property
     def starter_ids(self):
@@ -181,16 +188,23 @@ def _context(row):
     if not isinstance(value, dict) or not isinstance(value.get("starters"), list):
         raise PortfolioSelectionError("Interview portfolio snapshot is unavailable.")
     size = value.get("technical_question_count")
-    if type(size) is not int or not 1 <= size <= 30 or value["starters"] and len(value["starters"]) != size:
+    version = value.get("flow_version")
+    mixed = version == FLOW_VERSION
+    if (type(size) is not int or not 1 <= size <= 30
+            or version not in (None, FLOW_VERSION)
+            or mixed and (size != 3 or len(value["starters"]) > 1)
+            or not mixed and value["starters"] and len(value["starters"]) != size):
         raise PortfolioSelectionError("Interview portfolio snapshot is invalid.")
-    return PortfolioInterviewContext(row.external_session_id, row.user_id, size, value.get("profile_text", ""), deepcopy(value["starters"]))
+    return PortfolioInterviewContext(row.external_session_id, row.user_id, size, value.get("profile_text", ""),
+        deepcopy(value["starters"]), version, deepcopy(value.get("selection")))
 
 
 def _check_selection(context, applicant_id, count, starter_ids):
     if context.applicant_id != applicant_id:
         raise PortfolioSelectionError("Interview session owner mismatch.")
+    expected_count = len(context.starters) if context.flow_version == FLOW_VERSION else context.technical_question_count
     if (starter_ids is not None and list(map(str, starter_ids)) != context.starter_ids
-            or count is not None and count != context.technical_question_count):
+            or count is not None and count != expected_count):
         raise PortfolioSelectionError("Interview selection is already frozen.")
     return context
 
@@ -199,10 +213,54 @@ def _starter(q, group):
     return {"starter_id": q.id, "group_id": group.id, "project_id": group.id, "project_title": group.title,
         "question": q.question, "purpose": q.purpose, "project_text": group.content, "source_pages": list(group.source_pages),
         "evidence": deepcopy(q.evidence), "selection_reason": deepcopy(q.selection_reason),
-        "warning_pages": q.selection_reason.get("attribution_warning_pages", [])}
+        "warning_pages": q.selection_reason.get("attribution_warning_pages", []),
+        "source_kind": "pdf" if group.file_key else "profile", "kind": group.group_type}
 
 
-def select_questions(db, applicant_id, session_id, profile_text, count=None, starter_ids=None):
+def _interview_selection_input(db, applicant_id, session_id, count, starter_ids):
+    row = _session(db, session_id)
+    if row:
+        return {"context": _check_selection(_context(row), applicant_id, count, starter_ids)}
+    previous = db.query(InterviewQuestion).filter(InterviewQuestion.interview_session_id == str(session_id)).first()
+    if previous:
+        if previous.applicant_id != applicant_id:
+            raise PortfolioSelectionError("Interview session owner mismatch.")
+        if count is not None or starter_ids is not None:
+            raise PortfolioSelectionError("Interview has already started.")
+        return {"legacy": True}
+    if count is not None and (type(count) is not int or count != 1):
+        raise PortfolioSelectionError("A new interview selects exactly one portfolio question.")
+    candidates = eligible_candidates([_starter(q, g) for q, g in pool_rows(db, applicant_id)])
+    if starter_ids is not None:
+        ids = list(map(str, starter_ids))
+        if len(ids) != 1 or ids[0] not in {c["starter_id"] for c in candidates}:
+            raise PortfolioSelectionError("Select one valid portfolio question for this applicant.")
+        candidates = [c for c in candidates if c["starter_id"] == ids[0]]
+    if count is not None and not candidates:
+        raise PortfolioSelectionError("Portfolio questions are not ready.")
+    return {"candidates": candidates}
+
+
+async def prepare_interview_context(db, applicant_id, session_id, profile_text, *, role="", job="", count=None, starter_ids=None):
+    """Read detached candidates, plan off-loop, then freeze under a short DB lock.
+
+    The caller commits this snapshot before requesting the first interview question.
+    A PDF replaced during selection does not mutate the captured source version.
+    """
+    inputs = await run_db_task(_interview_selection_input, db, applicant_id, str(session_id), count, starter_ids)
+    if "context" in inputs:
+        return inputs["context"]
+    if inputs.get("legacy"):
+        return await run_db_task(select_questions, db, applicant_id, session_id, profile_text)
+    planner = PortfolioQuestionPlanner()
+    plan = await asyncio.to_thread(planner.forward, inputs["candidates"], role=role, job=job)
+    if starter_ids is not None:
+        plan["selection"]["strategy"] = "explicit_selection"
+    return await run_db_task(select_questions, db, applicant_id, session_id, profile_text,
+        count=count, starter_ids=starter_ids, planned_selection=plan)
+
+
+def select_questions(db, applicant_id, session_id, profile_text, count=None, starter_ids=None, *, planned_selection=None):
     session_id = str(session_id)
     if count is not None and (type(count) is not int or not 1 <= count <= 30):
         raise PortfolioSelectionError("Question count must be between 1 and 30.")
@@ -220,8 +278,13 @@ def select_questions(db, applicant_id, session_id, profile_text, count=None, sta
         starters = []
         size = 3
     else:
-        candidates = pool_rows(db, applicant_id)
-        if starter_ids is not None:
+        candidates = pool_rows(db, applicant_id) if planned_selection is None else []
+        if planned_selection is not None:
+            starters = deepcopy(planned_selection["starters"])
+            if len(starters) > 1 or any(not c for c in starters):
+                raise PortfolioSelectionError("Invalid planned portfolio selection.")
+            size = 3
+        elif starter_ids is not None:
             ids = list(map(str, starter_ids))
             allowed = {q.id: (q, group) for q, group in candidates}
             if not 1 <= len(ids) <= 30 or len(ids) != len(set(ids)) or any(i not in allowed for i in ids):
@@ -241,6 +304,8 @@ def select_questions(db, applicant_id, session_id, profile_text, count=None, sta
             starters = []
             size = 3
     snapshot = {"technical_question_count": size, "profile_text": profile_text, "starters": starters}
+    if planned_selection is not None and not previous:
+        snapshot.update(flow_version=FLOW_VERSION, selection=deepcopy(planned_selection["selection"]))
     row = InterviewSession(user_id=applicant_id, external_session_id=session_id, portfolio_context=snapshot)
     try:
         with db.begin_nested():
@@ -250,7 +315,8 @@ def select_questions(db, applicant_id, session_id, profile_text, count=None, sta
         winner = _session(db, session_id)
         if winner is None:
             raise
-        context = _check_selection(_context(winner), applicant_id, size, [q["starter_id"] for q in starters])
+        # Concurrent automatic plans may differ; the first committed snapshot wins.
+        context = _check_selection(_context(winner), applicant_id, count, starter_ids)
         return context
     return _context(row)
 
@@ -268,11 +334,20 @@ def assert_session_owner(db, applicant_id, session_id):
         raise PortfolioSelectionError("Interview session owner mismatch.")
 
 
-def source_for_code(starters, code, include_text=False):
+def source_for_code(starters, code, include_text=False, portfolio_question_number=None):
     match = re.fullmatch(r"S_(\d{2})_(\d{2})", code)
     if not match:
         return None
-    index = int(match.group(1)) - 1
+    number = int(match.group(1))
+    followup = int(match.group(2))
+    if portfolio_question_number is not None:
+        if number != portfolio_question_number or followup > 3:
+            return None
+        index = 0
+    else:
+        if followup > 2:
+            return None
+        index = number - 1
     if not 0 <= index < len(starters):
         return None
     return {k: deepcopy(v) for k, v in starters[index].items() if include_text or k != "project_text"}
@@ -283,7 +358,7 @@ def question_source_context(db, applicant_id, session_id, code):
     if row is None:
         return None
     context = _check_selection(_context(row), applicant_id, None, None)
-    return source_for_code(context.starters, code)
+    return source_for_code(context.starters, code, portfolio_question_number=context.portfolio_question_number)
 
 
 def evaluation_context(db, applicant_id, session_id):
@@ -294,5 +369,6 @@ def evaluation_context(db, applicant_id, session_id):
     questions = db.query(InterviewQuestion).filter(InterviewQuestion.interview_session_id == str(session_id),
         InterviewQuestion.applicant_id == applicant_id).order_by(InterviewQuestion.sequence.asc()).all()
     return {"portfolio_text": "", "question_sources": [{"sequence": q.sequence, "question": q.question, "code": q.question_code,
-        "source": source_for_code(context.starters, q.question_code, include_text=True)} for q in questions if q.question_code.startswith("S_")],
+        "source": source_for_code(context.starters, q.question_code, include_text=True,
+            portfolio_question_number=context.portfolio_question_number)} for q in questions if q.question_code.startswith("S_")],
         "status": "selected_project_snapshots" if context.starters else "no_portfolio_snapshot"}

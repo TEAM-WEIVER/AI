@@ -19,6 +19,7 @@ from modules.llm import use_fast_lm, use_reasoning_lm
 
 TECHNICAL_MAIN_QUESTION_COUNT = 3
 TECHNICAL_FOLLOWUP_QUESTION_COUNT = 2
+PORTFOLIO_FOLLOWUP_QUESTION_COUNT = 3
 CULTURE_MAIN_QUESTION_COUNT = 3
 CULTURE_RETRY_LIMIT = 1
 
@@ -77,9 +78,13 @@ def _culture_retry_code(question_number: int, retry_number: int = 1) -> str:
     return f"C_{question_number:02d}_R{retry_number}"
 
 
-def _build_regular_slots(technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> list[QuestionSlot]:
+def _build_regular_slots(technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT,
+                         portfolio_question_number: int | None = None) -> list[QuestionSlot]:
     if not isinstance(technical_count,int) or isinstance(technical_count,bool) or not 1<=technical_count<=30:
         raise ValueError("Technical question count must be between 1 and 30.")
+    if portfolio_question_number is not None and (type(portfolio_question_number) is not int
+            or not 1 <= portfolio_question_number <= technical_count):
+        raise ValueError("Portfolio question number must be a technical question slot.")
     slots = []
     for question_number in range(1, technical_count + 1):
         slots.append(
@@ -90,7 +95,8 @@ def _build_regular_slots(technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -
                 question_number=question_number,
             )
         )
-        for followup_number in range(1, TECHNICAL_FOLLOWUP_QUESTION_COUNT + 1):
+        followups = PORTFOLIO_FOLLOWUP_QUESTION_COUNT if question_number == portfolio_question_number else TECHNICAL_FOLLOWUP_QUESTION_COUNT
+        for followup_number in range(1, followups + 1):
             slots.append(
                 QuestionSlot(
                     code=_technical_code(question_number, followup_number),
@@ -153,8 +159,9 @@ def _base_code_for_retry(question_code: str) -> Optional[str]:
     return None
 
 
-def _slot_for_code(question_code: str, technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> QuestionSlot:
-    slots=REGULAR_SLOT_BY_CODE if technical_count==TECHNICAL_MAIN_QUESTION_COUNT else {s.code:s for s in _build_regular_slots(technical_count)}
+def _slot_for_code(question_code: str, technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT,
+                   portfolio_question_number: int | None = None) -> QuestionSlot:
+    slots = {s.code: s for s in _build_regular_slots(technical_count, portfolio_question_number)}
     if question_code in slots:
         return slots[question_code]
 
@@ -179,24 +186,28 @@ def state_for_next_question(last_question_code: Optional[str]) -> str:
     return next_regular_question_code(last_question_code)
 
 
-def question_code_for_state(state: int | str) -> str:
+def question_code_for_state(state: int | str, technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT,
+                            portfolio_question_number: int | None = None) -> str:
     if isinstance(state, str):
-        _slot_for_code(state) if state != END_QUESTION_CODE else None
+        _slot_for_code(state, technical_count, portfolio_question_number) if state != END_QUESTION_CODE else None
         return state
 
     try:
+        if portfolio_question_number is not None and int(state) == portfolio_question_number * 100 + 3:
+            return _technical_code(portfolio_question_number, 3)
         return LEGACY_STATE_TO_CODE[int(state)]
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"Interview state cannot be converted to question code: {state}") from exc
 
 
-def next_regular_question_code(last_question_code: Optional[str], technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT) -> str:
+def next_regular_question_code(last_question_code: Optional[str], technical_count: int = TECHNICAL_MAIN_QUESTION_COUNT,
+                               portfolio_question_number: int | None = None) -> str:
     if last_question_code is None:
         return REGULAR_SLOTS[0].code
 
     base_code = _base_code_for_retry(last_question_code) or last_question_code
-    if technical_count!=TECHNICAL_MAIN_QUESTION_COUNT:
-        slots=_build_regular_slots(technical_count)
+    if technical_count!=TECHNICAL_MAIN_QUESTION_COUNT or portfolio_question_number is not None:
+        slots=_build_regular_slots(technical_count, portfolio_question_number)
         mapping={s.code:slots[i+1].code if i+1<len(slots) else END_QUESTION_CODE for i,s in enumerate(slots)}
         mapping[END_QUESTION_CODE]=END_QUESTION_CODE
     else:
@@ -209,16 +220,23 @@ def next_regular_question_code(last_question_code: Optional[str], technical_coun
 
 def legacy_state_for_code(question_code: str) -> int:
     base_code = _base_code_for_retry(question_code) or question_code
+    if base_code == "S_03_03":
+        return 303
     return LEGACY_CODE_TO_STATE.get(base_code, 999)
 
 
 class Interview:
     def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int,
-                 technical_question_count: int = TECHNICAL_MAIN_QUESTION_COUNT, starter_questions: Optional[list[dict]] = None):
-        _build_regular_slots(technical_question_count)
+                 technical_question_count: int = TECHNICAL_MAIN_QUESTION_COUNT, starter_questions: Optional[list[dict]] = None,
+                 portfolio_question_number: int | None = None):
+        _build_regular_slots(technical_question_count, portfolio_question_number)
         self.technical_question_count=technical_question_count
+        self.portfolio_question_number=portfolio_question_number
         self.starter_questions=starter_questions or []
-        if self.starter_questions and len(self.starter_questions)!=technical_question_count:
+        expected_count = 1 if portfolio_question_number is not None else technical_question_count
+        if portfolio_question_number is not None and not self.starter_questions:
+            raise ValueError("A portfolio slot requires a selected starter question.")
+        if self.starter_questions and len(self.starter_questions)!=expected_count:
             raise ValueError("Starter selection and technical question count must match.")
         self.db = db
         self.job = job
@@ -258,7 +276,8 @@ class Interview:
                 asked_questions,
             )
         else:
-            current_code = question_code_for_state(0 if state is None else state)
+            current_code = question_code_for_state(0 if state is None else state, self.technical_question_count,
+                self.portfolio_question_number)
             final_question = await self.generate_question_by_code(
                 current_code,
                 last_interview,
@@ -267,7 +286,7 @@ class Interview:
             )
             question_code = current_code
 
-        next_code = next_regular_question_code(question_code,self.technical_question_count)
+        next_code = next_regular_question_code(question_code,self.technical_question_count,self.portfolio_question_number)
         return InterviewResponse(
             result=final_question,
             state=legacy_state_for_code(next_code),
@@ -306,7 +325,7 @@ class Interview:
                 )
                 return retry_code, question
 
-        next_code = next_regular_question_code(last_question_code,self.technical_question_count)
+        next_code = next_regular_question_code(last_question_code,self.technical_question_count,self.portfolio_question_number)
         question = await self.generate_question_by_code(
             next_code,
             last_interview,
@@ -322,7 +341,7 @@ class Interview:
         asked_questions: str = "",
     ) -> str:
         return await self.generate_question_by_code(
-            question_code_for_state(state),
+            question_code_for_state(state,self.technical_question_count,self.portfolio_question_number),
             None,
             history_str,
             asked_questions,
@@ -338,7 +357,7 @@ class Interview:
         if question_code == END_QUESTION_CODE:
             return "모든 인터뷰가 종료되었습니다. 수고하셨습니다."
 
-        slot = _slot_for_code(question_code,self.technical_question_count)
+        slot = _slot_for_code(question_code,self.technical_question_count,self.portfolio_question_number)
         starter=self._starter_for_slot(slot)
         if slot.slot_type=="technical_main" and starter:
             return f"{self._opening(slot)} {starter['question']}".strip()
@@ -435,6 +454,8 @@ class Interview:
         return self._clean_question(response.question)
 
     def _starter_for_slot(self,slot):
+        if self.portfolio_question_number is not None:
+            return self.starter_questions[0] if slot.phase == "technical" and slot.question_number == self.portfolio_question_number else None
         index=slot.question_number-1
         return self.starter_questions[index] if slot.phase=="technical" and 0<=index<len(self.starter_questions) else None
 
@@ -506,6 +527,8 @@ class Interview:
         if slot.code == REGULAR_SLOTS[0].code:
             return f"{self.name}님 안녕하세요. 기술 면접을 시작하겠습니다."
         if slot.slot_type == "technical_main":
+            if slot.question_number == self.portfolio_question_number:
+                return "이제 포트폴리오에 기재된 프로젝트 경험을 여쭤보겠습니다."
             return "좋습니다. 다음 기술 주제로 넘어가겠습니다."
         if slot.code == _culture_code(1):
             return f"{self.name}님, 이제 인성/적성 면접을 시작하겠습니다."

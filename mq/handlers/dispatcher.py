@@ -59,7 +59,7 @@ from modules.normalize import normalize
 from modules.search import SoftMatch
 from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
-from services.portfolio import prepare_portfolio, select_questions, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
+from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
 
 
 eval_service = EvalModule()
@@ -95,8 +95,8 @@ async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.Abs
                 await handle_interview_report(event, db, channel)
             case _:
                 print(f"[Dispatcher] Ignoring event type not consumed by AI: {event.event_type}")
-    except Exception:
-        logger.exception("Failed to handle event message. context=%s", _event_log_context(event))
+    except Exception as exc:
+        logger.error("Failed to handle event message. context=%s error_type=%s", _event_log_context(event), type(exc).__name__)
         raise
 
 
@@ -832,7 +832,10 @@ async def _generate_interview_question(
     session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
-    context=await run_db_task(select_questions,db,data.applicant_id,session_id,essays)
+    context=await prepare_interview_context(db,data.applicant_id,session_id,essays,role=data.role,job=data.job)
+    # Release the snapshot lock before planning/generating the first live question.
+    # If generation fails, a retry still reuses the same selected project.
+    await run_db_task(db.commit)
     starters=session_starters(db,context)
     essays=context.profile_text
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
@@ -846,6 +849,7 @@ async def _generate_interview_question(
         user_id=data.applicant_id,
         technical_question_count=context.technical_question_count,
         starter_questions=starters,
+        portfolio_question_number=context.portfolio_question_number,
     )
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,

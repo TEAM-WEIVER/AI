@@ -4,12 +4,15 @@ from contextlib import contextmanager
 import dspy
 
 
-FAST_MODEL_NAME = "openai/gpt-4o-mini"
-REASONING_MODEL_NAME = "openai/gpt-5.6-luna"
+LUNA_MODEL_NAME = "openai/gpt-5.6-luna"
+# Retain existing call-site contexts while routing every workload to Luna.
+FAST_MODEL_NAME = LUNA_MODEL_NAME
+REASONING_MODEL_NAME = LUNA_MODEL_NAME
 
 _fast_lm = None
 _reasoning_lm = None
 _portfolio_starter_lm = None
+_portfolio_selection_lm = None
 
 
 def _build_lm(model_name: str, **overrides):
@@ -35,16 +38,24 @@ def reasoning_lm():
 
 
 def portfolio_starter_lm():
-    """Scope portfolio model selection without changing keyword/interview models."""
+    """Keep the starter's retry policy separate while using the common Luna model."""
     global _portfolio_starter_lm
     if _portfolio_starter_lm is None:
-        model = os.getenv("PORTFOLIO_STARTER_MODEL", REASONING_MODEL_NAME)
-        _portfolio_starter_lm = _build_lm(model, num_retries=0)
+        _portfolio_starter_lm = _build_lm(LUNA_MODEL_NAME, num_retries=0)
     return _portfolio_starter_lm
 
 
 def configure_default_lm():
-    dspy.configure(lm=fast_lm())
+    # Request structured output on the first call instead of ChatAdapter's
+    # automatic JSON retry after an output-format parsing failure.
+    dspy.configure(lm=fast_lm(), adapter=dspy.JSONAdapter())
+
+
+def portfolio_selection_lm():
+    global _portfolio_selection_lm
+    if _portfolio_selection_lm is None:
+        _portfolio_selection_lm = _build_lm(LUNA_MODEL_NAME, num_retries=0, timeout=25.0)
+    return _portfolio_selection_lm
 
 
 @contextmanager
@@ -68,3 +79,7 @@ def use_reasoning_lm():
 
 def use_portfolio_starter_lm():
     return _use_lm(portfolio_starter_lm())
+
+
+def use_portfolio_selection_lm():
+    return _use_lm(portfolio_selection_lm())

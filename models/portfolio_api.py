@@ -45,3 +45,5 @@ class SelectedPortfolioQuestionsResponse(BaseModel):
     bank_id: str | None
     count: int
     starter_question_ids: list[str]
+    technical_question_count: int = 3
+    portfolio_question_number: int | None = None

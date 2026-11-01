@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models.database import ApplicantProfile
 from models.portfolio_api import QuestionPoolResponse, SelectPortfolioQuestionsRequest, SelectedPortfolioQuestionsResponse
-from services.portfolio import PortfolioSelectionError, question_pool, select_questions
+from services.portfolio import PortfolioSelectionError, question_pool, prepare_interview_context, run_db_task
 
 def require_worker_key(x_worker_key:str | None=Header(default=None)):
     expected=os.getenv("PORTFOLIO_WORKER_API_KEY")
@@ -26,22 +26,25 @@ def list_questions(applicant_id:int,db:Session=Depends(get_db)):
 
 
 @router.post("/interviews/select",response_model=SelectedPortfolioQuestionsResponse)
-def select_interview_questions(request:SelectPortfolioQuestionsRequest,db:Session=Depends(get_db)):
-    profile=db.query(ApplicantProfile).filter(ApplicantProfile.applicant_id==request.applicant_id).one_or_none()
+async def select_interview_questions(request:SelectPortfolioQuestionsRequest,db:Session=Depends(get_db)):
+    profile=await run_db_task(lambda: db.query(ApplicantProfile).filter(ApplicantProfile.applicant_id==request.applicant_id).one_or_none())
     if profile is None:raise HTTPException(404,"Applicant profile is not ready.")
     essays="\n".join(f"Q: {e.get('question','')}\nA: {e.get('answer','')}" for e in (profile.essays or []))
     if not essays.strip():
         essays=json.dumps({k:getattr(profile,k,[]) for k in ("educations","experiences","certifications")},ensure_ascii=False)
     try:
-        context=select_questions(db,request.applicant_id,str(request.interview_session_id),essays,
+        context=await prepare_interview_context(db,request.applicant_id,str(request.interview_session_id),essays,
                                  count=request.count,starter_ids=request.starter_question_ids)
         response={"interview_session_id":context.interview_session_id,"bank_id":context.bank_id,
-                  "count":context.technical_question_count,"starter_question_ids":list(context.starter_ids)}
-        db.commit()
+                  "count":len(context.starters) if context.flow_version else context.technical_question_count,
+                  "starter_question_ids":list(context.starter_ids),
+                  "technical_question_count":context.technical_question_count,
+                  "portfolio_question_number":context.portfolio_question_number}
+        await run_db_task(db.commit)
         return response
     except PortfolioSelectionError as error:
-        db.rollback()
+        await run_db_task(db.rollback)
         raise HTTPException(409,str(error)) from None
     except Exception:
-        db.rollback()
+        await run_db_task(db.rollback)
         raise

@@ -37,7 +37,7 @@ async def process_message(
                 db.rollback()
                 # [일시적 오류] DB 장애, 네트워크 지연 등 -> 재시도
                 retry_count += 1
-                print(f"[Consumer] Transient Error (Attempt {retry_count}/{MAX_RETRIES}): {e}")
+                print(f"[Consumer] Transient Error (Attempt {retry_count}/{MAX_RETRIES}): error_type={type(e).__name__}")
                 if retry_count >= MAX_RETRIES:
                     print("[Consumer] Max retries reached. Sending to DLQ.")
                     await message.reject(requeue=False) # N회 초과 시 DLQ로 이동
