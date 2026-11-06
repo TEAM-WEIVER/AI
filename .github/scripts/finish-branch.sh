@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
 BRANCH="${1:-$(git branch --show-current)}"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 LINEAR_WORKSPACE_SLUG="${LINEAR_WORKSPACE_SLUG:-weiver}"
@@ -23,6 +27,32 @@ if [ -z "$LINEAR_KEY" ]; then
   exit 1
 fi
 
+PR_TEMPLATE="$REPO_ROOT/.github/PULL_REQUEST_TEMPLATE.md"
+if [ ! -f "$PR_TEMPLATE" ]; then
+  echo "PR 템플릿을 찾을 수 없습니다: $PR_TEMPLATE"
+  exit 1
+fi
+
+PR_BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/weiver-pr-body.XXXXXX")"
+trap 'rm -f -- "$PR_BODY_FILE"' EXIT
+
+python3 - "$PR_TEMPLATE" "$PR_BODY_FILE" "$LINEAR_KEY" "$LINEAR_WORKSPACE_SLUG" "${BRANCH#*/}" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+template, output, issue_key, workspace, summary = sys.argv[1:]
+body = Path(template).read_text(encoding="utf-8")
+body = re.sub(r"(?m)^- close WEI-[ \t]*$", lambda _: f"- close {issue_key}", body)
+body = re.sub(
+    r"(?m)^- Linear: https://linear\.app/[^/\s]+/issue/WEI-[ \t]*$",
+    lambda _: f"- Linear: https://linear.app/{workspace}/issue/{issue_key}",
+    body,
+)
+body = re.sub(r"(?m)^## Summary[ \t]*$", lambda m: f"{m.group()}\n\n- {summary}", body, count=1)
+Path(output).write_text(body, encoding="utf-8")
+PY
+
 echo "작업 브랜치: $BRANCH"
 echo "Linear Issue: $LINEAR_KEY"
 echo "Linear URL: https://linear.app/$LINEAR_WORKSPACE_SLUG/issue/$LINEAR_KEY"
@@ -35,33 +65,12 @@ fi
 
 git push -u origin "$BRANCH"
 
-PR_BODY="## Linear 이슈
-
-- 이슈: \`$LINEAR_KEY\`
-- 링크: https://linear.app/$LINEAR_WORKSPACE_SLUG/issue/$LINEAR_KEY
-- 자동 연결: Closes $LINEAR_KEY
-
-## 작업 요약
-
-- ${BRANCH#*/}
-
-## 변경 내용
-
-- 작업 내용을 PR에서 정리해주세요.
-
-## 확인 방법
-
-- [ ] 로컬 테스트 실행
-- [ ] 영향 범위 확인
-
-## 리뷰 포인트
-
-- 리뷰가 필요한 부분을 적어주세요."
-
 if ! command -v gh >/dev/null 2>&1; then
   echo "GitHub CLI(gh)가 없어 PR을 자동 생성하지 못했습니다."
   echo "다음 명령으로 PR을 생성하세요:"
   echo "gh pr create --base \"$BASE_BRANCH\" --head \"$BRANCH\" --title \"$LINEAR_KEY ${BRANCH#*/}\" --body \"<PR body>\""
+  echo "PR 본문:"
+  cat "$PR_BODY_FILE"
   exit 0
 fi
 
@@ -74,7 +83,7 @@ else
     --base "$BASE_BRANCH" \
     --head "$BRANCH" \
     --title "$LINEAR_KEY ${BRANCH#*/}" \
-    --body "$PR_BODY")"
+    --body-file "$PR_BODY_FILE")"
   echo "$PR_URL"
 fi
 

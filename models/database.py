@@ -1,7 +1,7 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, func, ForeignKey, UniqueConstraint, CheckConstraint, JSON
 from database import Base
 from pgvector.sqlalchemy import Vector
-from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import relationship, validates
 
 class UserEmbedding(Base):
@@ -49,6 +49,8 @@ class InterviewSession(Base):
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
     user_id = Column(Integer, nullable=True)
+    external_session_id = Column(String(64), nullable=True, unique=True)
+    portfolio_context = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
     interviews = relationship("InterviewRecord", back_populates="session")
@@ -99,6 +101,7 @@ class InterviewQuestion(Base):
     question_code = Column(String, nullable=False)
     question = Column(Text, nullable=False)
     request_event_id = Column(String, nullable=False)
+    source_context = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 class InterviewTranscript(Base):
@@ -129,6 +132,7 @@ class InterviewReport(Base):
     user_provided_tags = Column(JSONB, nullable=False, default=list)
     evaluation = Column(JSONB, nullable=False)
     request_event_id = Column(String, nullable=False)
+    context_snapshot = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 

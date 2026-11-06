@@ -23,3 +23,11 @@ class DirectStarterDraft(PortfolioTitleDraft):
     question_intent: Literal["experience_detail","role_clarification","applicability_check"]
     usage_scope: UsageScope
     evidence_ids: list[str]=Field(min_length=1,max_length=6)
+
+
+class PortfolioQuestionChoice(BaseModel):
+    """The planner selects an existing question; it never rewrites one."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    starter_question_id: str = Field(min_length=1, max_length=36)
+    reason: str = Field(min_length=1, max_length=500)
+    evidence_ids: list[str] = Field(min_length=1, max_length=9)

@@ -2,7 +2,7 @@
 
 ## 범위와 실행 경로
 
-이 변경은 `APPLICANT_ANALYSIS_REQUESTED`에서 포트폴리오를 분석하고 프로젝트별 제목·시작 질문을 저장한다. 면접 질문 선택 API, 진행 상태·플래너, 꼬리질문과 답변 평가는 후속 PR 범위다. 기존 면접·평가 코드와 테이블은 변경하지 않는다.
+이 문서는 `APPLICANT_ANALYSIS_REQUESTED`에서 포트폴리오를 분석하고 프로젝트별 제목·시작 질문을 저장하는 경로를 설명한다. 면접 질문 선택 API·진행 상태·플래너·꼬리질문·답변 평가 연결은 [포트폴리오 분석과 면접 연결](portfolio-storage.md)을 참고한다.
 
 `data.file_key` → 비공개 S3 다운로드 → PDFium 추출 → 필요한 페이지 OCR150 → 최소 전처리 → hybrid_6 그룹핑 → 그룹당 LLM 1회 → 두 테이블 저장 → 기존 기술 키워드 분석 → commit → 완료 이벤트 발행 순서다.
 
@@ -20,7 +20,7 @@
 - 서버가 원문 인용·페이지·offset·페이지 해시를 복사한다. 질문의 140자 상한·ID 소속·귀속 상태를 검증한다. 질문 검증 실패 시 제목·근거를 보존한 대체 질문을 저장한다.
 - 제목을 확정할 수 없거나 제공자 호출이 실패하면 예외를 전파해 재시도하며 기존 저장 내용을 유지한다. 문서 내부 지시는 따르지 않고 링크를 열지 않는다.
 
-기본 시작 질문 모델은 `openai/gpt-5.6-luna`다. `OPENAI_API_KEY`가 필요하며 `PORTFOLIO_STARTER_MODEL`로 이 경로만 변경할 수 있다. JSONAdapter를 사용하고 SDK 재시도는 0이다. MQ 소비자 재시도는 별도다. 파싱·LLM·잠금 대기는 worker 경계에서 실행한다.
+시작 질문과 나머지 운영 LLM 경로는 `openai/gpt-5.6-luna`를 사용하며 `OPENAI_API_KEY`가 필요하다. 모델은 공통 상수로 고정하며 과거 `PORTFOLIO_STARTER_MODEL` 환경변수는 사용하지 않는다. JSONAdapter를 사용하고 시작 질문의 SDK 재시도는 0이다. MQ 소비자 재시도는 별도다. 파싱·LLM·잠금 대기는 worker 경계에서 실행한다.
 
 ## 저장·교체·이벤트
 
@@ -35,7 +35,7 @@
 
 ## 적용과 검증
 
-새 워커 시작 전에 `db/migrations/20261026_portfolio_groups.sql`을 적용한다. 기존 부모 테이블은 user_essays다. create_all은 기존 테이블 변환을 대신하지 않는다. migration은 두 분석 테이블만 만들고 면접 테이블을 변경하지 않는다. 과거 시제품 형태를 발견하면 자동 이관 없이 중단한다.
+새 워커 시작 전에 `db/migrations/20261026_portfolio_groups.sql`을 적용한다. 기존 부모 테이블은 user_essays다. create_all은 기존 테이블 변환을 대신하지 않는다. 이 migration은 두 분석 테이블만 만들고 면접 테이블을 변경하지 않는다. 면접 연결에는 별도의 `20261102_portfolio_interview_context.sql`도 순서대로 적용한다. 과거 시제품 형태를 발견하면 자동 이관 없이 중단한다.
 
 운영 이미지는 Tesseract kor/eng·PDFium·Pillow·psutil이 필요하다. S3 읽기 권한은 boto3의 기본 자격 증명 체인을 사용한다. URL은 S3 객체 주소·portfolios/*.pdf만 허용하며 원문·S3 주소·자격 증명을 로그로 남기지 않는다.
 
