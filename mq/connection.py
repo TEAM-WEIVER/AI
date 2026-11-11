@@ -22,7 +22,9 @@ async def lifespan(app: FastAPI):
 
     dlx = await channel.declare_exchange(DLX_NAME, aio_pika.ExchangeType.TOPIC, durable=True)
     dlq = await channel.declare_queue(AI_DLQ_NAME, durable=True)
-    await dlq.bind(dlx, routing_key="#")
+    # AI 수신 패턴만 바인딩한다. 운영의 기존 '#' 바인딩은 배포 후 별도 제거한다.
+    for key in ["#.requested", "applicant.profile.changed"]:
+        await dlq.bind(dlx, routing_key=key)
 
     exchange = await channel.declare_exchange(EXCHANGE_NAME, aio_pika.ExchangeType.TOPIC, durable=True)
     queue = await channel.declare_queue(
