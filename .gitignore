@@ -15,7 +15,8 @@ Dockerfile.local
 *.db
 
 # Local portfolios and benchmark artifacts can contain candidate information.
-/tests/
+/tests/*
+!/tests/test_mq_connection.py
 benchmark-output/
 rendered/
 extracted/
