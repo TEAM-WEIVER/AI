@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 
-from modules.portfolio import PortfolioProcessingError, download_portfolio_pdf
+from modules.portfolio import PortfolioProcessingError, download_portfolio_pdf, download_s3_portfolio_pdf
 from modules.portfolio_preprocessing import (
     LIMITS, bad_quality, clean_page, isolated, margin_candidates, margin_signature,
     metrics, needs_ocr, normalize, select_path, utility_margin,
@@ -26,6 +26,15 @@ def pages_text(pages):
 
 def extract_portfolio_document(file_key):
     return extract_pdf_document(download_portfolio_pdf(file_key))
+
+
+def extract_s3_portfolio_document(bucket, key, version_id=None):
+    try:
+        return extract_pdf_document(download_s3_portfolio_pdf(bucket, key, version_id))
+    except PortfolioProcessingError:
+        raise
+    except Exception:
+        raise PortfolioProcessingError("Could not extract the portfolio PDF.") from None
 
 
 def extract_pdf_document(content):

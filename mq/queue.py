@@ -11,6 +11,12 @@ AI_DLQ_NAME = "ai.domain.events.dlq"
 # 라우팅 키 모음 (Consumer 바인딩용)
 BINDING_KEYS = [
     "#.requested",
-    "applicant.profile.changed",
     "interview.transcript.save.requested"
 ]
+
+
+async def configure_consumer_bindings(queue, exchange):
+    # Durable bindings survive worker restarts; remove the retired profile flow.
+    await queue.unbind(exchange, routing_key="applicant.profile.changed")
+    for key in BINDING_KEYS:
+        await queue.bind(exchange, routing_key=key)

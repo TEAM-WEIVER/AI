@@ -7,7 +7,7 @@ from database import Base, engine, SessionLocal
 import models.database  # noqa: F401 - register SQLAlchemy models before create_all
 from mq.queue import (
     RABBITMQ_URL, EXCHANGE_NAME, DLX_NAME, 
-    AI_QUEUE_NAME, AI_DLQ_NAME, BINDING_KEYS
+    AI_QUEUE_NAME, AI_DLQ_NAME, configure_consumer_bindings
 )
 from mq.consumer import process_message
 
@@ -29,8 +29,7 @@ async def lifespan(app: FastAPI):
         AI_QUEUE_NAME, durable=True, arguments={"x-dead-letter-exchange": DLX_NAME}
     )
     
-    for key in BINDING_KEYS:
-        await queue.bind(exchange, routing_key=key)
+    await configure_consumer_bindings(queue, exchange)
 
     app.state.amqp_connection = connection
     app.state.amqp_channel = channel

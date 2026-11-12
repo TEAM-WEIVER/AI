@@ -24,10 +24,6 @@ from models.event_queue import (
     ApplicantAnalysisCompletedData,
     ApplicantAnalysisCompletedEvent,
     ApplicantAnalysisRequestedEvent,
-    ApplicantProfileCreatedEvent,
-    ApplicantProfileChangedEvent,
-    ApplicantProfileSyncCompletedData,
-    ApplicantProfileSyncCompletedEvent,
     EventParser,
     EventType,
     InterviewQuestionGeneratedData,
@@ -60,6 +56,7 @@ from modules.search import SoftMatch
 from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
 from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
+from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint
 
 
 eval_service = EvalModule()
@@ -77,10 +74,6 @@ async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.Abs
 
     try:
         match event.event_type:
-            case EventType.APPLICANT_PROFILE_CREATED:
-                await handle_profile_sync(event, db, channel)
-            case EventType.APPLICANT_PROFILE_CHANGED:
-                await handle_profile_sync(event, db, channel)
             case EventType.JD_ANALYSIS_REQUESTED:
                 await handle_jd_analysis(event, db, channel)
             case EventType.APPLICANT_ANALYSIS_REQUESTED:
@@ -98,53 +91,6 @@ async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.Abs
     except Exception as exc:
         logger.error("Failed to handle event message. context=%s error_type=%s", _event_log_context(event), type(exc).__name__)
         raise
-
-
-async def handle_profile_sync(
-    request_event: ApplicantProfileCreatedEvent | ApplicantProfileChangedEvent,
-    db: Session,
-    channel: aio_pika.abc.AbstractChannel,
-):
-    data = request_event.data
-    educations = [item.model_dump() for item in data.educations]
-    experiences = [item.model_dump() for item in data.experiences]
-    essays = [item.model_dump() for item in data.essay]
-    certifications = list(data.certifications)
-    profile_text = _build_profile_text(educations, experiences, certifications, essays)
-
-    profile = db.query(ApplicantProfile).filter(
-        ApplicantProfile.applicant_id == data.applicant_id
-    ).one_or_none()
-
-    if profile is None:
-        profile = ApplicantProfile(applicant_id=data.applicant_id)
-        db.add(profile)
-
-    profile.applicant_name = data.applicant_name
-    profile.educations = educations
-    profile.experiences = experiences
-    profile.certifications = certifications
-    profile.essays = essays
-
-    await _upsert_user_profile_embedding(
-        db=db,
-        user_id=data.applicant_id,
-        user_name=data.applicant_name,
-        original_text=profile_text,
-    )
-    db.commit()
-
-    response_event = ApplicantProfileSyncCompletedEvent(
-        event_id=_new_event_id(),
-        event_type=EventType.APPLICANT_PROFILE_SYNC_COMPLETED,
-        correlation_id=request_event.event_id,
-        occurred_at=_now(),
-        data=ApplicantProfileSyncCompletedData(
-            applicant_id=data.applicant_id,
-            synced=True,
-        ),
-    )
-    await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
 
 
 async def handle_jd_analysis(
@@ -224,12 +170,29 @@ async def handle_applicant_analysis(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
-    profile = _get_profile_or_retry(db, data.applicant_id)
-    profile_text = _profile_text(profile)
+    profile_text = _build_profile_text([item.model_dump() for item in data.educations],
+        [item.model_dump() for item in data.experiences], list(data.certifications),
+        [item.model_dump() for item in data.essay])
+    checkpoint = await prepare_submission(db, request_event, profile_text, Embedding.model.encode)
+    if checkpoint.obsolete:
+        await run_db_task(db.rollback)
+        return
+    await run_db_task(db.commit)
+    if checkpoint.completed_result is not None:
+        result = ApplicantAnalysisCompletedData.model_validate(checkpoint.completed_result)
+        await _publish_applicant_analysis(request_event, result, channel)
+        return
 
-    analysis=await prepare_portfolio(db,data.applicant_id,request_event.event_id,data.file_key,profile_text,request_event.occurred_at)
+    analysis = await prepare_portfolio(db, data.applicant_id, request_event.event_id,
+        profile_text, request_event.occurred_at,
+        expected_submission=(data.submission_version, submission_fingerprint(request_event)))
+    if analysis.completed_result is not None:
+        await run_db_task(db.rollback)
+        result = ApplicantAnalysisCompletedData.model_validate(analysis.completed_result)
+        await _publish_applicant_analysis(request_event, result, channel)
+        return
 
-    turns = _essay_turns(profile.essays, fallback_text=profile_text)
+    turns = _essay_turns([item.model_dump() for item in data.essay], fallback_text=profile_text)
     if analysis.source_kind!="profile":
         turns.append(Turn(
             question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?",
@@ -238,19 +201,23 @@ async def handle_applicant_analysis(
         profile_text = f"{profile_text}\n\n{analysis.portfolio_text}"
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
+    result = ApplicantAnalysisCompletedData(applicant_id=data.applicant_id,
+        submission_version=data.submission_version, skill_tags=skill_tags or user_provided_tags,
+        job="DEVELOPER", role=_infer_role(profile_text))
+    saved_result = await run_db_task(complete_submission, db, request_event, result.model_dump())
+    result = ApplicantAnalysisCompletedData.model_validate(saved_result)
+    await run_db_task(db.commit)
+    await _publish_applicant_analysis(request_event, result, channel)
+
+
+async def _publish_applicant_analysis(request_event, result, channel):
     response_event = ApplicantAnalysisCompletedEvent(
         event_id=_new_event_id(),
         event_type=EventType.APPLICANT_ANALYSIS_COMPLETED,
         correlation_id=request_event.event_id,
         occurred_at=_now(),
-        data=ApplicantAnalysisCompletedData(
-            applicant_id=data.applicant_id,
-            skill_tags=skill_tags or user_provided_tags,
-            job="DEVELOPER",
-            role=_infer_role(profile_text),
-        ),
+        data=result,
     )
-    db.commit()
     await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
 
 
@@ -528,6 +495,7 @@ def _event_log_context(event) -> dict[str, object]:
 
     for field_name in (
         "applicant_id",
+        "submission_version",
         "jd_id",
         "company_id",
         "interview_session_id",
@@ -622,27 +590,6 @@ def _profile_text(profile: ApplicantProfile) -> str:
 def _company_culture_text(company_culture: str, work_style: dict) -> str:
     work_style_text = "\n".join(f"{key}: {value}" for key, value in work_style.items() if value)
     return "\n".join(part for part in [company_culture, work_style_text] if part)
-
-
-async def _upsert_user_profile_embedding(
-    db: Session,
-    user_id: int,
-    user_name: str,
-    original_text: str,
-):
-    embedding = await asyncio.to_thread(
-        Embedding.model.encode,
-        original_text or f"{user_name} profile",
-        convert_to_numpy=True,
-    )
-    _upsert_user_embedding_record(
-        db=db,
-        user_id=user_id,
-        user_name=user_name,
-        original_text=original_text,
-        embedding=embedding.tolist(),
-        category="profile",
-    )
 
 
 def _upsert_user_embedding_record(
