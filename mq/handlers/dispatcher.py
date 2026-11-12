@@ -46,6 +46,8 @@ from models.event_queue import (
 from models.schemas import Essay, InterviewData, Turn
 from modules.embedding import Embedding
 from modules.evaluation import EvalModule
+from modules.evaluation_state import (EvaluationIncompleteError, evaluation_fingerprint,
+    is_complete_evaluation, require_complete_evaluation)
 from modules.extract import InterviewExtractionModule, SkillKeywordExtractionModule
 from modules.hardfilter import HardFilter
 from modules.interview import (
@@ -57,6 +59,7 @@ from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
 from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
 from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint
+from services.interview_evidence import assert_question_redelivery, prepare_live_evidence, generated_context
 
 
 eval_service = EvalModule()
@@ -290,9 +293,11 @@ async def handle_interview_question(
     ).one_or_none()
     if saved_question is not None and saved_question.applicant_id!=data.applicant_id:
         raise ValueError("Interview session owner mismatch.")
+    if saved_question is not None:
+        assert_question_redelivery(saved_question, data)
 
     if saved_question is None:
-        next_code, question = await _generate_interview_question(request_event, db)
+        next_code, question, source_context = await _generate_interview_question(request_event, db)
         saved_question = InterviewQuestion(
             interview_session_id=session_id,
             applicant_id=data.applicant_id,
@@ -300,7 +305,7 @@ async def handle_interview_question(
             question_code=next_code,
             question=question,
             request_event_id=request_event.event_id,
-            source_context=question_source_context(db,data.applicant_id,session_id,next_code),
+            source_context=source_context,
         )
         db.add(saved_question)
         db.commit()
@@ -336,49 +341,37 @@ async def handle_transcript_save(
     profile = _get_profile_or_retry(db, data.applicant_id)
     skill_interview = _to_interview_data(data.skill_interview.turns)
     culture_interview = _to_interview_data(data.culture_interview.turns)
-    essays = _essay_models(profile.essays)
-
-    skill_task = asyncio.to_thread(
-        calculate_skill_embedding,
-        _experience_text(profile.experiences),
-        essays,
-        skill_interview,
-    )
-    culture_task = calculate_culture_embedding(culture_interview)
-    (skill_text, skill_vector), (culture_text, culture_vector, _culture_result) = await asyncio.gather(
-        skill_task,
-        culture_task,
-    )
-
-    if transcript is None:
-        transcript = InterviewTranscript(
-            interview_session_id=data.interview_session_id,
-            applicant_id=data.applicant_id,
-        )
-        db.add(transcript)
-
-    if transcript.applicant_id!=data.applicant_id:
-        raise ValueError("Interview session owner mismatch.")
-
-    transcript.skill_interview = skill_interview.model_dump()
-    transcript.culture_interview = culture_interview.model_dump()
-
-    _upsert_user_embedding_record(
-        db=db,
-        user_id=data.applicant_id,
-        user_name=profile.applicant_name,
-        original_text=skill_text,
-        embedding=skill_vector,
-        category="skill",
-    )
-    _upsert_user_culture_record(
-        db=db,
-        user_id=data.applicant_id,
-        user_name=profile.applicant_name,
-        original_text=culture_text,
-        embedding=culture_vector,
-    )
-    db.commit()
+    unchanged = (transcript is not None
+        and transcript.skill_interview == skill_interview.model_dump()
+        and transcript.culture_interview == culture_interview.model_dump()
+        and isinstance(getattr(transcript, "culture_result", None), dict))
+    if not unchanged:
+        if transcript is not None:
+            _assert_transcript_editable(db, transcript, skill_interview, culture_interview)
+        essays = _essay_models(profile.essays)
+        skill_task = asyncio.to_thread(calculate_skill_embedding,
+            _experience_text(profile.experiences), essays, skill_interview)
+        culture_task = calculate_culture_embedding(culture_interview)
+        (skill_text, skill_vector), (culture_text, culture_vector, culture_result) = await asyncio.gather(
+            skill_task, culture_task)
+        if transcript is None:
+            transcript = InterviewTranscript(interview_session_id=data.interview_session_id,
+                applicant_id=data.applicant_id)
+            db.add(transcript)
+        else:
+            # Serialize the final write with report commits; never hold this
+            # lock while embedding or culture model calls are running.
+            await run_db_task(_lock_transcript_for_save, db, transcript,
+                skill_interview, culture_interview)
+        transcript.skill_interview = skill_interview.model_dump()
+        transcript.culture_interview = culture_interview.model_dump()
+        transcript.culture_result = culture_result.model_dump()
+        transcript.evaluation_progress = None
+        _upsert_user_embedding_record(db=db, user_id=data.applicant_id,
+            user_name=profile.applicant_name, original_text=skill_text, embedding=skill_vector, category="skill")
+        _upsert_user_culture_record(db=db, user_id=data.applicant_id,
+            user_name=profile.applicant_name, original_text=culture_text, embedding=culture_vector)
+        db.commit()
 
     response_event = InterviewTranscriptSavedEvent(
         event_id=_new_event_id(),
@@ -417,41 +410,82 @@ async def handle_interview_report(
     if existing_report is not None and existing_report.applicant_id!=data.applicant_id:
         raise ValueError("Interview session owner mismatch.")
 
-    if existing_report is None:
+    skill_interview = _to_interview_data_from_dict(transcript.skill_interview)
+    culture_input = deepcopy(getattr(transcript, "culture_interview", None))
+    expected_turns = len(skill_interview.turns)
+    if existing_report is None or not is_complete_evaluation(existing_report.evaluation, expected_turns):
         profile = _get_profile_or_retry(db, data.applicant_id)
-        skill_interview = _to_interview_data_from_dict(transcript.skill_interview)
-        user_provided_tags, skill_tags = await _extract_and_store_skill_tags(
-            db,
-            data.applicant_id,
-            skill_interview.turns,
-        )
-        reference=evaluation_context(db,data.applicant_id,data.interview_session_id)
-        evaluation_report = await eval_service.run(skill_interview,portfolio_context=reference["portfolio_text"],question_contexts=reference["question_sources"])
+        reference = evaluation_context(db, data.applicant_id, data.interview_session_id)
+        fingerprint = evaluation_fingerprint(skill_interview, reference["portfolio_text"],
+            reference["question_sources"], reference.get("profile_text", ""))
+        checkpoint = getattr(transcript, "evaluation_progress", None)
+        if not isinstance(checkpoint, dict) or checkpoint.get("input_sha256") != fingerprint:
+            checkpoint = None
+        if checkpoint and all(isinstance(checkpoint.get(key), list)
+                and all(isinstance(tag, str) for tag in checkpoint[key])
+                for key in ("user_provided_tags", "skill_tags")):
+            user_provided_tags, skill_tags = checkpoint["user_provided_tags"], checkpoint["skill_tags"]
+        else:
+            user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, skill_interview.turns)
+        evaluation_report = await eval_service.run(skill_interview,
+            portfolio_context=reference["portfolio_text"], question_contexts=reference["question_sources"],
+            profile_context=reference.get("profile_text", ""), checkpoint=checkpoint)
         evaluation = evaluation_report.model_dump()
-        snapshot=deepcopy(reference)
-        snapshot.pop("portfolio_text",None)
-        for item in snapshot["question_sources"]:
-            if item.get("source"):item["source"].pop("project_text",None)
-
-        existing_report = InterviewReport(
-            interview_session_id=data.interview_session_id,
-            applicant_id=data.applicant_id,
-            applicant_name=profile.applicant_name,
-            skill_tags=skill_tags,
-            user_provided_tags=user_provided_tags,
-            evaluation=evaluation,
-            request_event_id=request_event.event_id,
-            context_snapshot=snapshot,
-        )
-        db.add(existing_report)
+        await run_db_task(_lock_evaluation_input, db, transcript, skill_interview, culture_input)
+        # A complete technical result is also a durable checkpoint. A legacy
+        # culture model failure must not repeat successful paid evaluations.
+        transcript.evaluation_progress = {"input_sha256": fingerprint, "report": evaluation,
+            "user_provided_tags": user_provided_tags, "skill_tags": skill_tags}
         db.commit()
+        if not is_complete_evaluation(evaluation, expected_turns):
+            raise EvaluationIncompleteError()
+        snapshot = deepcopy(reference)
+        snapshot.pop("portfolio_text", None)
+        snapshot.pop("profile_text", None)
+        snapshot["evaluation_input_sha256"] = fingerprint
+        for item in snapshot["question_sources"]:
+            if item.get("source"):
+                item["source"].pop("project_text", None)
+        applicant_name = profile.applicant_name
+    else:
+        evaluation = existing_report.evaluation
+        applicant_name = existing_report.applicant_name
 
-    culture_result = await _culture_result_for_report(
-        db=db,
-        applicant_id=data.applicant_id,
-        transcript=transcript,
-        applicant_name=existing_report.applicant_name,
-    )
+    require_complete_evaluation(evaluation, expected_turns)
+    frozen_culture = getattr(existing_report, "culture_result", None)
+    if isinstance(frozen_culture, dict):
+        culture_result = ExtractionCultureResult.model_validate(frozen_culture)
+    else:
+        culture_result = await _culture_result_for_report(db=db, applicant_id=data.applicant_id,
+            transcript=transcript, applicant_name=applicant_name)
+    await run_db_task(_lock_evaluation_input, db, transcript, skill_interview, culture_input)
+    # Another worker may have completed this report while model calls ran.
+    saved_report = db.query(InterviewReport).filter(
+        InterviewReport.interview_session_id == data.interview_session_id
+    ).one_or_none()
+    if saved_report is not None:
+        db.refresh(saved_report)
+        if saved_report.applicant_id != data.applicant_id:
+            raise ValueError("Interview session owner mismatch.")
+    if saved_report is None or not is_complete_evaluation(saved_report.evaluation, expected_turns):
+        if saved_report is None:
+            saved_report = InterviewReport(interview_session_id=data.interview_session_id,
+                applicant_id=data.applicant_id, request_event_id=request_event.event_id)
+            db.add(saved_report)
+        saved_report.applicant_name = applicant_name
+        saved_report.skill_tags = skill_tags
+        saved_report.user_provided_tags = user_provided_tags
+        saved_report.evaluation = evaluation
+        saved_report.context_snapshot = snapshot
+    existing_report = saved_report
+    if isinstance(getattr(existing_report, "culture_result", None), dict):
+        culture_result = ExtractionCultureResult.model_validate(existing_report.culture_result)
+    else:
+        existing_report.culture_result = culture_result.model_dump()
+    transcript.culture_result = culture_result.model_dump()
+    transcript.evaluation_progress = None
+    db.commit()
+
     culture_axis = calculate_culture_axis(culture_result)
 
     response_event = InterviewReportCompletedEvent(
@@ -471,6 +505,39 @@ async def handle_interview_report(
         ),
     )
     await publish_event(channel, response_event, routing_key=_routing_key(response_event.event_type))
+
+
+def _lock_transcript(db, transcript):
+    db.connection().exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+    db.refresh(transcript, with_for_update=True)
+
+
+def _lock_transcript_for_save(db, transcript, skill_interview, culture_interview):
+    _lock_transcript(db, transcript)
+    _assert_transcript_editable(db, transcript, skill_interview, culture_interview)
+
+
+def _lock_evaluation_input(db, transcript, skill_interview, culture_input):
+    """Keep input validation and result commit inside the same short row lock."""
+    _lock_transcript(db, transcript)
+    current = _to_interview_data_from_dict(transcript.skill_interview)
+    if (current.model_dump() != skill_interview.model_dump()
+            or getattr(transcript, "culture_interview", None) != culture_input):
+        raise RuntimeError("Interview transcript changed during evaluation.")
+
+
+def _assert_transcript_editable(db, transcript, skill_interview, culture_interview):
+    if (transcript.skill_interview == skill_interview.model_dump()
+            and transcript.culture_interview == culture_interview.model_dump()):
+        return
+    report = db.query(InterviewReport).filter(
+        InterviewReport.interview_session_id == transcript.interview_session_id
+    ).one_or_none()
+    if report is not None:
+        db.refresh(report)
+    if report is not None and is_complete_evaluation(report.evaluation,
+            len(_to_interview_data_from_dict(transcript.skill_interview).turns)):
+        raise ValueError("Completed interview transcript cannot be changed.")
 
 
 def _new_event_id() -> str:
@@ -676,24 +743,15 @@ async def _culture_result_for_report(
     transcript: InterviewTranscript,
     applicant_name: str | None,
 ) -> ExtractionCultureResult:
-    culture_row = db.query(UserCulturefitEmbedding).filter(
-        UserCulturefitEmbedding.user_id == applicant_id
-    ).first()
-
-    if culture_row and culture_row.embedding is not None:
-        return _culture_result_from_embedding(culture_row.embedding)
-
+    cached = getattr(transcript, "culture_result", None)
+    if isinstance(cached, dict):
+        return ExtractionCultureResult.model_validate(cached)
+    # Legacy transcripts must be analyzed from this session's answers. Reading
+    # another session must not overwrite the user's latest matching embedding.
     culture_interview = _to_interview_data_from_dict(transcript.culture_interview)
-    culture_text, culture_vector, culture_result = await calculate_culture_embedding(culture_interview)
-    _upsert_user_culture_record(
-        db=db,
-        user_id=applicant_id,
-        user_name=applicant_name,
-        original_text=culture_text,
-        embedding=culture_vector,
-    )
-    db.commit()
+    _text, _vector, culture_result = await calculate_culture_embedding(culture_interview)
     return culture_result
+
 
 
 def _culture_result_from_embedding(embedding: Iterable[float]) -> ExtractionCultureResult:
@@ -774,7 +832,7 @@ def _infer_role(profile_text: str | None) -> str:
 async def _generate_interview_question(
     request_event: InterviewQuestionRequestedEvent,
     db: Session,
-) -> tuple[str, str]:
+) -> tuple[str, str, dict]:
     data = request_event.data
     session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
@@ -786,6 +844,7 @@ async def _generate_interview_question(
     starters=session_starters(db,context)
     essays=context.profile_text
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
+    live = await run_db_task(prepare_live_evidence, db, data)
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
@@ -797,13 +856,18 @@ async def _generate_interview_question(
         technical_question_count=context.technical_question_count,
         starter_questions=starters,
         portfolio_question_number=context.portfolio_question_number,
+        assessment_plans=live["plans"], evidence_context=live["evidence_context"],
+        evidence_schema=live["evidence_schema"],
     )
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,
         data.last_interview,
+        interview_history=live["history"],
         asked_questions=asked_questions,
     )
-    return next_code, question
+    metadata = generated_context(question_source_context(db, data.applicant_id, session_id, next_code),
+        question_manager.assessment_plans.get(next_code), live, question_manager.evidence_observations, data)
+    return next_code, question, metadata
 
 
 def _asked_interview_questions(db: Session, session_id: str, before_sequence: int) -> str:

@@ -408,7 +408,8 @@ def evaluation_context(db, applicant_id, session_id):
     context = _check_selection(_context(row), applicant_id, None, None)
     questions = db.query(InterviewQuestion).filter(InterviewQuestion.interview_session_id == str(session_id),
         InterviewQuestion.applicant_id == applicant_id).order_by(InterviewQuestion.sequence.asc()).all()
-    return {"portfolio_text": "", "question_sources": [{"sequence": q.sequence, "question": q.question, "code": q.question_code,
+    return {"portfolio_text": "", "profile_text": context.profile_text, "question_sources": [{"sequence": q.sequence, "question": q.question, "code": q.question_code,
+        "assessment_plan": (q.source_context if isinstance(q.source_context, dict) else {}).get("assessment_plan"),
         "source": source_for_code(context.starters, q.question_code, include_text=True,
             portfolio_question_number=context.portfolio_question_number)} for q in questions if q.question_code.startswith("S_")],
         "status": "selected_project_snapshots" if context.starters else "no_portfolio_snapshot"}

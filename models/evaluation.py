@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import Optional, Dict, Union, List
+from pydantic import BaseModel, Field, field_validator
+from typing import Optional, Dict, Union, List, Literal
 from enum import Enum
 
 class EvalRequest(BaseModel):
@@ -76,11 +76,35 @@ class EvaluationTask(BaseModel):
     criteria: List[CriteriaOptions]
     role: str
 
+CRITERIA = ("consistency", "logic", "adaptability", "problem_solving", "collaboration", "learning")
+
+
 class EvaluationResult(BaseModel):
-    score: Optional[float] = None
+    score: Optional[float] = Field(default=None, ge=1, le=5, allow_inf_nan=False, strict=True)
     rationale: str
     reasoning: Optional[str] = None
     evidence_quote: Optional[str] = None
+    status: Literal["success", "error"] = "success"
+    error_type: Optional[str] = None
+
+    @field_validator("rationale")
+    @classmethod
+    def require_rationale(cls, value):
+        if not value.strip():
+            raise ValueError("Evaluation rationale must not be blank.")
+        return value
+
+
+class TurnEvaluation(EvaluationResult):
+    turn_id: int = Field(ge=1)
+    sequence: int = Field(ge=1)
+    question_code: Optional[str] = None
+
+
+class EvaluationCoverage(BaseModel):
+    expected: int = 0
+    succeeded: int = 0
+    failed: int = 0
 
 class TurnScore(BaseModel):
     """단일 평가 턴에서 특정 기준에 대해 부여된 점수와 관련 메타데이터"""
@@ -91,11 +115,15 @@ class TurnScore(BaseModel):
 class CriterionSummary(BaseModel):
     """특정 평가 기준에 대한 종합 요약 정보"""
     average_score: Optional[float] = Field(..., description="해당 기준의 모든 턴 점수의 평균")
-    scores_per_turn: List[float] = Field(..., description="각 평가 턴에서 부여된 점수 리스트")
+    scores_per_turn: List[Optional[float]] = Field(..., description="입력 턴 순서의 점수. 실패 항목은 null을 유지한다.")
     rationales: List[str] = Field(..., description="해당 기준에 대해 수집된 모든 근거(Rationale) 텍스트 모음")
     reasonings: List[Optional[str]] = Field(..., description="해당 기준에 대해 수집된 모든 생각 사슬(Reasoning) 텍스트 모음")
     evidence_quotes: List[Optional[str]] = Field(..., description="해당 기준을 뒷받침하기 위해 수집된 모든 인용(Evidence Quotes) 텍스트 모음")
+    turn_results: List[TurnEvaluation] = Field(default_factory=list)
 
 class FinalReport(BaseModel):
     criteria_summary: Dict[str, CriterionSummary]
     overall_score: Optional[float]
+    status: Literal["complete", "partial", "failed"] = "complete"
+    coverage: EvaluationCoverage = Field(default_factory=EvaluationCoverage)
+    evaluation_version: Optional[str] = None
