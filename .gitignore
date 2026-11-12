@@ -14,6 +14,9 @@ Dockerfile.local
 
 *.db
 
+# Local documentation is not committed.
+/docs/
+
 # Local portfolios and benchmark artifacts can contain candidate information.
 /tests/*
 !/tests/test_applicant_analysis.py

@@ -4,8 +4,7 @@ from models.assessment import ObservationBatch, SessionAssessment
 
 
 # Anchors apply only to the depth and opportunity actually requested.
-# These 1..5 boundaries are Weiver's interpretation of the public interview signals;
-# source scope and exact links: docs/evaluation-score-boundaries.md.
+# These 1..5 boundaries are Weiver's interpretation of the public interview signals.
 RUBRIC = {
     "logic": {
         1: "설명을 요구했으나 주장과 이유의 연결이 성립하지 않는다.",
