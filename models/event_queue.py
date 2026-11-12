@@ -55,6 +55,19 @@ class EssayItem(BaseModel):
     answer: str
 
 # Request Data (Spring -> AI)
+class PortfolioFileData(BaseModel):
+    bucket: str = Field(min_length=3, max_length=63)
+    key: str = Field(min_length=1, max_length=1024)
+    file_name: str
+    file_size: int = Field(ge=0)
+    version_id: Optional[str] = Field(default=None, min_length=1, max_length=1024)
+
+
+class ProfilePortfolioData(BaseModel):
+    portfolio_id: int
+    file: Optional[PortfolioFileData] = None
+
+
 class ApplicantProfileChangedData(BaseModel):
     applicant_id: int
     applicant_name: str
@@ -62,6 +75,7 @@ class ApplicantProfileChangedData(BaseModel):
     experiences: list[Experience]
     certifications: list[str]
     essay: list[EssayItem]
+    portfolio: Optional[ProfilePortfolioData] = None
 
 class ApplicantProfileChangedEvent(EventEnvelope[ApplicantProfileChangedData]):
     event_type: Literal[EventType.APPLICANT_PROFILE_CHANGED]
@@ -77,20 +91,15 @@ class ApplicantProfileSyncCompletedData(BaseModel):
 class ApplicantProfileSyncCompletedEvent(EventEnvelope[ApplicantProfileSyncCompletedData]):
     event_type: Literal[EventType.APPLICANT_PROFILE_SYNC_COMPLETED]
 
-class ApplicantAnalysisRequestedData(BaseModel):
-    applicant_id: int
-    file_key: Optional[str] = Field(
-        default=None,
-        min_length=1,
-        max_length=2048,
-        description="분석할 포트폴리오 PDF의 S3 객체 URL. 생략하면 기존 분석 결과를 유지합니다.",
-    )
+class ApplicantAnalysisRequestedData(ApplicantProfileChangedData):
+    submission_version: int = Field(ge=1, description="지원자별 단조 증가하는 제출 버전. 재전달 시 동일 값 유지")
 
 class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_REQUESTED]
 
 class ApplicantAnalysisCompletedData(BaseModel):
     applicant_id: int
+    submission_version: int = Field(ge=1)
     skill_tags: List[str]
     job: str
     role: str

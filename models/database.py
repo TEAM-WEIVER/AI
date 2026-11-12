@@ -140,6 +140,25 @@ _PORTFOLIO_JSON = JSON().with_variant(JSONB, "postgresql")
 _PORTFOLIO_PAGES = JSON().with_variant(ARRAY(Integer), "postgresql")
 
 
+class ApplicantAnalysisState(Base):
+    __tablename__ = "applicant_analysis_states"
+    __table_args__ = (
+        CheckConstraint("portfolio_status IN ('pdf','none','unavailable')", name="ck_analysis_portfolio_status"),
+        CheckConstraint("submission_version >= 1", name="ck_analysis_submission_version"),
+    )
+
+    applicant_id = Column(Integer, ForeignKey("user_essays.applicant_id"), primary_key=True)
+    submission_version = Column(Integer, nullable=False)
+    request_event_id = Column(String, nullable=False)
+    request_occurred_at = Column(DateTime(timezone=True), nullable=False)
+    input_sha256 = Column(String(64), nullable=False)
+    portfolio_status = Column(String(20), nullable=False)
+    portfolio_file = Column(_PORTFOLIO_JSON, nullable=True)
+    document = Column(_PORTFOLIO_JSON, nullable=True)
+    completed_result = Column(_PORTFOLIO_JSON, nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
 class PortfolioGroup(Base):
     __tablename__ = "portfolio_groups"
     __table_args__ = (

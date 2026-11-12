@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
 import uuid
+from urllib.parse import quote
 
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import IntegrityError
 
-from models.database import ApplicantProfile, InterviewQuestion, InterviewSession, PortfolioGroup, PortfolioStarterQuestion
-from modules.portfolio_documents import document_from_text, extract_portfolio_document
+from models.database import ApplicantProfile, ApplicantAnalysisState, InterviewQuestion, InterviewSession, PortfolioGroup, PortfolioStarterQuestion
+from modules.portfolio_documents import document_from_text
 from modules.portfolio_projects import build_projects
 from modules.portfolio_starters import DirectStarterQuestionPipeline
 from modules.portfolio_selection import FLOW_VERSION, PortfolioQuestionPlanner, eligible_candidates
@@ -25,6 +26,7 @@ class PortfolioAnalysis:
     group_ids: list[str]
     source_kind: str
     portfolio_text: str
+    completed_result: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -86,9 +88,9 @@ def current_groups(db, applicant_id):
     return sorted(groups, key=lambda g: (min(g.source_pages), g.id))
 
 
-def _analysis(groups):
+def _analysis(groups, completed_result=None):
     return PortfolioAnalysis([g.id for g in groups], "pdf" if any(g.file_key for g in groups) else "profile",
-                             "\n\n".join(g.content for g in groups))
+                             "\n\n".join(g.content for g in groups), deepcopy(completed_result))
 
 
 def _existing_result(groups, event_id, file_key, occurred_at):
@@ -116,31 +118,69 @@ def _selection_reason(project, question):
     return result
 
 
-async def prepare_portfolio(db, applicant_id, request_event_id, file_key, profile_text, occurred_at=None):
+def analysis_portfolio_source(db, applicant_id):
+    snapshot = db.query(ApplicantAnalysisState).filter(
+        ApplicantAnalysisState.applicant_id == applicant_id).populate_existing().one_or_none()
+    if snapshot is None:
+        return None
+    file_key = None
+    if snapshot.portfolio_status == "pdf":
+        if snapshot.document is None or snapshot.portfolio_file is None:
+            raise PortfolioSelectionError("Analysis portfolio document is unavailable.")
+        file_key = "s3://" + snapshot.portfolio_file["bucket"] + "/" + quote(snapshot.portfolio_file["key"], safe="/")
+        if snapshot.portfolio_file.get("version_id") is not None:
+            file_key += "?versionId=" + quote(snapshot.portfolio_file["version_id"], safe="")
+    return {"version": (snapshot.submission_version, snapshot.input_sha256),
+            "request_event_id": snapshot.request_event_id, "occurred_at": snapshot.request_occurred_at,
+            "completed_result": deepcopy(snapshot.completed_result),
+            "file_key": file_key, "document": deepcopy(snapshot.document)}
+
+
+async def lock_analysis_source(db, applicant_id, version):
+    await lock_applicant(db, applicant_id)
+    current = await run_db_task(analysis_portfolio_source, db, applicant_id)
+    if version != (current["version"] if current else None):
+        raise PortfolioSelectionError("Submission changed during portfolio analysis.")
+    return current
+
+
+async def prepare_portfolio(db, applicant_id, request_event_id, profile_text, occurred_at,
+                            *, expected_submission):
+    """Analyze the AI-owned extraction checkpoint; never download in this step."""
+    source = await run_db_task(analysis_portfolio_source, db, applicant_id)
+    if source is None:
+        raise PortfolioSelectionError("Analysis checkpoint is unavailable.")
+    version = source["version"] if source else None
+    if version != expected_submission:
+        raise PortfolioSelectionError("Submission changed before portfolio analysis.")
+    # Group identity belongs to the submission's first envelope, including retries
+    # that have another transport event ID but the same immutable input.
+    request_event_id, occurred_at = source["request_event_id"], source["occurred_at"]
     groups = await run_db_task(current_groups, db, applicant_id)
+    file_key = source["file_key"]
     existing = _existing_result(groups, request_event_id, file_key, occurred_at)
     if existing:
-        return existing
-    if not file_key and groups and any(g.file_key for g in groups):
-        return _analysis(groups)
+        current = await lock_analysis_source(db, applicant_id, version)
+        return _analysis(groups, current["completed_result"])
     if file_key:
-        document = await asyncio.to_thread(extract_portfolio_document, file_key)
+        document = source["document"]
     else:
         document = document_from_text(profile_text, "profile")
         if len(groups) == 1 and groups[0].content == document["full_text"]:
-            return _analysis(groups)
-    projects = build_projects(document)
+            current = await lock_analysis_source(db, applicant_id, version)
+            return _analysis(groups, current["completed_result"])
+    projects = await asyncio.to_thread(build_projects, document)
     generator = DirectStarterQuestionPipeline()
     generated = [await asyncio.to_thread(generator.forward, project) for project in projects]
-    # No row lock is held while downloading, parsing or generating questions.
+    # No row lock is held while generating questions.
     # The caller owns commit/rollback; all replacements are in one savepoint.
-    await lock_applicant(db, applicant_id)
+    current = await lock_analysis_source(db, applicant_id, version)
     latest = await run_db_task(current_groups, db, applicant_id)
+    if current["completed_result"] is not None:
+        return _analysis(latest, current["completed_result"])
     existing = _existing_result(latest, request_event_id, file_key, occurred_at)
     if existing:
         return existing
-    if not file_key and latest and any(g.file_key for g in latest):
-        return _analysis(latest)
     event_time = utc(occurred_at) if occurred_at is not None else datetime.now(timezone.utc)
     with db.begin_nested():
         db.query(PortfolioGroup).filter(PortfolioGroup.applicant_id == applicant_id).delete(synchronize_session=False)

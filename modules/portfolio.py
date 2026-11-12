@@ -49,6 +49,16 @@ def parse_s3_location(file_key: str) -> tuple[str, str]:
 def download_portfolio_pdf(file_key: str) -> bytes:
     """Bounded private download for the page-aware extractor."""
     bucket, key = parse_s3_location(file_key)
+    return download_s3_portfolio_pdf(bucket, key)
+
+
+def download_s3_portfolio_pdf(bucket: str, key: str, version_id: str | None = None) -> bytes:
+    """Use Spring's already-decoded object key verbatim."""
+    if (not isinstance(bucket, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket)
+            or not isinstance(key, str) or not key.startswith("portfolios/")
+            or not key.lower().endswith(".pdf") or len(key.encode("utf-8")) > 1024):
+        raise PortfolioProcessingError("Invalid portfolio S3 location.")
 
     # Lazy imports keep AWS clients and credentials out of module initialization.
     import boto3
@@ -60,7 +70,10 @@ def download_portfolio_pdf(file_key: str) -> bytes:
             read_timeout=30,
             retries={"max_attempts": 2},
         ))) as client:
-            response = client.get_object(Bucket=bucket, Key=key)
+            location = {"Bucket": bucket, "Key": key}
+            if version_id is not None:
+                location["VersionId"] = version_id
+            response = client.get_object(**location)
             with closing(response["Body"]) as body:
                 if response.get("ContentLength", 0) > MAX_PDF_BYTES:
                     raise PortfolioProcessingError("Portfolio PDF exceeds the 10 MiB limit.")

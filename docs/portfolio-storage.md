@@ -2,7 +2,7 @@
 
 ## 운영 처리 경로
 
-`APPLICANT_ANALYSIS_REQUESTED.data.file_key` → S3 다운로드 → PDFium 추출 → 필요한 페이지 OCR 150 → 최소 전처리 → `hybrid_6` 프로젝트 그룹핑 → 그룹당 LLM 1회 → 그룹·시작 질문 저장 순서다.
+`APPLICANT_ANALYSIS_REQUESTED`의 프로필 스냅샷·제출 버전·PDF 위치 → S3 다운로드 → PDFium/OCR 150 추출 → `applicant_analysis_states` 중간 저장·commit → `hybrid_6` 그룹핑 → 그룹당 LLM 1회 → 그룹·질문·키워드·완료 결과 저장·commit → `APPLICANT_ANALYSIS_COMPLETED` 순서다. Spring과의 별도 동기화 왕복은 없다. [백엔드 계약](backend-applicant-analysis-contract.md)을 참고한다.
 
 - PDF는 10 MiB·30페이지 상한과 매직바이트를 검증한다. 파싱은 별도 프로세스·60초 제한이다.
 - PDFium 결과의 비공백 글자 수가 100자 미만이거나 치환/비정상 제어문자 비율이 1% 이상이면 OCR 후보로 삼는다.
@@ -26,16 +26,17 @@
 
 ## 저장과 PDF 교체
 
-새 포트폴리오 테이블은 두 개다.
+PDF 추출 스냅샷과 분석 결과는 다음 세 테이블에 저장한다.
 
 | 테이블 | 주요 필드 |
 | --- | --- |
+| `applicant_analysis_states` | `applicant_id` PK/FK, 제출 버전·입력 해시, PDF 상태, 파일 정보·페이지별 추출 문서, 완료 응답 |
 | `portfolio_groups` | `id`, `applicant_id` FK, `group_type`, `title`, `content`, `source_pages` 정수 배열, `file_key`, 이벤트 ID·발생 시각 |
 | `portfolio_starter_questions` | `id`, `group_id` FK·UNIQUE·CASCADE, `question`, `purpose`, `selection_reason`, `evidence` |
 
 기존 테스트 DB와의 호환을 위해 `appeal_points` 컬럼은 예약 필드로 유지하며 빈 배열만 저장한다. 이 컬럼을 읽거나 어필 내용을 생성하는 운영 로직은 없다. 기존 컬럼·데이터를 삭제하지 않는다.
 
-같은 이벤트는 저장된 ID를 재사용한다. 같은 S3 키의 새 이벤트는 재분석하고, 과거 이벤트는 새 PDF를 덮어쓰지 않는다. 다른 이벤트의 시각이 같으면 교체를 거부한다. `file_key`가 없는 요청은 기존 PDF를 삭제하지 않는다.
+같은 제출 버전·입력은 추출본과 완료 결과를 재사용하며, 과거 버전은 최신 상태를 덮어쓰지 않는다. 새 제출 버전은 현재 질문 풀을 만료시킨다. 파일 없음·PDF 다운로드 및 추출 실패는 포트폴리오 없이 프로필만 분석해 정상 완료한다. 진행 중 면접 스냅샷은 유지한다. 상세 계약과 migration은 [포트폴리오 사전 분석](portfolio-analysis.md)을 참고한다.
 
 다운로드·파싱·시작 질문 생성 중에는 지원자 행 잠금을 잡지 않는다. 결과 준비 후 잠금을 획득해 최신 이벤트를 재검사하고 하나의 savepoint에서 그룹·질문을 교체한다. 실패 시 rollback하며 호출자가 commit한 뒤 완료 이벤트를 발행한다. 동시 워커의 중복 LLM 호출까지 제거하는 구조는 아니다.
 
@@ -78,9 +79,10 @@ MQ의 `INTERVIEW_QUESTION_REQUESTED`에서도 같은 선택 경로를 사용하�
 
 1. `db/migrations/20261026_portfolio_groups.sql`: 기존 분석 PR의 두 분석 테이블. 다섯 테이블 시제품 구조를 발견하면 자동 이관하지 않고 중단한다.
 2. `db/migrations/20261102_portfolio_interview_context.sql`: 기존 면접 테이블에 외부 세션 ID·선택 전문·질문/리포트 문맥 컬럼을 추가한다.
+3. `db/migrations/20261112_applicant_analysis_state.sql`: AI 내부 추출본·제출 버전·완료 결과 저장 테이블을 추가한다.
 
-두 migration은 재실행할 수 있다. 이미 배포된 분석 migration의 내용은 유지한다.
+세 migration은 재실행할 수 있다. 이미 배포된 분석 migration의 내용은 유지한다.
 
-기존에 추적 중인 기본 면접 테스트는 원본을 유지한다. 새 포트폴리오 테스트와 로컬 확장본은 `tests/local/`, 실험 구현은 `tests/portfolio_lab/`, 비교 스크립트와 결과는 `tests/benchmarks/`, `tests/benchmark-output/`에 보관한다. `tests/` 전체에 Git/Docker ignore를 적용해 추가 테스트·개인 PDF·조사 결과는 커밋하지 않는다.
+기존 면접 테스트와 `tests/test_applicant_analysis.py`, `tests/test_applicant_analysis_mq.py`만 추적한다. `requirements-test.txt` 설치 후 `python -m unittest discover -s tests`로 실행한다. MQ 테스트는 별도 브로커의 `WEIVER_TEST_RABBITMQ_URL` 설정 시 실제 메시지를 검증하며 무작위 이름의 테스트 자원만 만들고 정리한다. 기존 전역 stub과 충돌하지 않도록 새 테스트는 별도 Python 프로세스에서 실행한다. 실제 AWS·LLM은 호출하지 않는다. 나머지 로컬 실험·개인 PDF는 계속 제외한다.
 
 로컬 전체 검증: `python -m pip install -r tests/local/requirements.txt` 후 `python -m unittest discover -s tests/local`. 기존 CI의 기본 검증 명령은 `python -m unittest discover -s tests`이다. 로컬 테스트는 합성 입력·fake를 사용하므로 외부 LLM·S3·RabbitMQ 없이 실행한다. 인용 위치 일치는 의미 정확도·실제 개인 기여를 증명하지 않는다.
