@@ -432,8 +432,8 @@ async def handle_interview_report(
             profile_context=reference.get("profile_text", ""), checkpoint=checkpoint)
         evaluation = evaluation_report.model_dump()
         await run_db_task(_lock_evaluation_input, db, transcript, skill_interview, culture_input)
-        # A complete technical result is also a durable checkpoint. A legacy
-        # culture model failure must not repeat successful paid evaluations.
+        # A complete technical result is also a durable checkpoint.
+        # Culture model failure must not repeat successful paid evaluations.
         transcript.evaluation_progress = {"input_sha256": fingerprint, "report": evaluation,
             "user_provided_tags": user_provided_tags, "skill_tags": skill_tags}
         db.commit()
@@ -535,8 +535,9 @@ def _assert_transcript_editable(db, transcript, skill_interview, culture_intervi
     ).one_or_none()
     if report is not None:
         db.refresh(report)
-    if report is not None and is_complete_evaluation(report.evaluation,
-            len(_to_interview_data_from_dict(transcript.skill_interview).turns)):
+    # A persisted report pins its transcript even when its evaluation format
+    # is no longer supported and must be regenerated from the original input.
+    if report is not None:
         raise ValueError("Completed interview transcript cannot be changed.")
 
 

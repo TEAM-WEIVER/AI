@@ -172,25 +172,28 @@ envelope.correlation_id == 저장한 현재 분석 요청 event_id
 
 ## 2. 면접 평가 결과 수신·조회 — WEI-10
 
-앞서 정한 평가 변경은 WEI-12와 별도이며 다음 항목을 함께 적용한다.
+평가 변경은 WEI-12와 별도다. **7개 기준의 단일 형식만 사용하며 method 필드와 구형 판독을 제거한다.**
+이전 로컬 Spring 변경에는 구·신형 분기가 있어 아래 기준으로 추가 수정해야 한다.
 
 | 수정 대상 | 수정 내용 | 확인한 로컬 상태 |
 |---|---|---|
-| MatchResultReportService | 신규 method의 score·assessment_status 판독, technical_accuracy 이름 매핑, 미산출 null 보존, 요약 제외, 과거 average_score 호환 | 로컬 반영, 커밋·배포 전 |
-| CompetencyDetailDTO | score·assessmentStatus·rationale 추가, score·percentage의 명시적 null 유지 | 로컬 반영, 커밋·배포 전 |
+| MatchResultReportService | method 분기·average_score fallback 제거, score·assessment_status만 판독, technical_accuracy 매핑, 미산출 null·요약 제외 | 단일 형식으로 추가 수정 필요 |
+| CompetencyDetailDTO | score·assessmentStatus·rationale, score·percentage의 명시적 null 유지 | 기존 로컬 변경 유지, 새 계약 재검증 필요 |
 | SkillFitSummaryDTO | 신규 응답 의미와 nullable 항목에 맞춰 명세 갱신 | 로컬 반영, 커밋·배포 전 |
 | InterviewFlowService.validateReportCompleted | 저장·세션 완료 전 신규 평가의 완료 상태·7기준·점수/상태·coverage 검증 | 추가 구현 필요 |
 
 저장 전 신규 평가 검증:
 
-- method=evidence_then_session 및 status=complete.
+- method 필드 없이 status=complete인 단일 결과 구조.
 - 기술 정확성을 포함한 7개 기준과 criterion/객체 키 일치.
 - scored이면 정수 1~5, 나머지 허용된 미산출 상태이면 score=null.
 - coverage.failed=0, succeeded=expected, assessment_error_type=null.
-- 과거 결과의 정상 형식도 계속 허용하고 알 수 없는 형식은 정상 결과로 저장하지 않는다.
+- 구형 average_score·scores_per_turn 결과와 method 포함 결과를 정상 완료로 저장하지 않는다.
 
 기술 정확성은 문제 해결력을 대체하지 않는다. 전체 점수는 새로 합산하지 않으며
 신규 overall_score는 null이다. RabbitMQ는 assessment_status, HTTP DTO는 assessmentStatus다.
+기존 구형 결과는 AI에 평가 요청을 다시 보내 신규 형식을 재수신한 뒤 조회한다.
+AI는 해당 요청에서 기존 전사문으로 같은 세션 보고서를 갱신하며 자동 일괄 재평가는 수행하지 않는다.
 자세한 필드·예제·판독 규칙은 [면접 평가 메시지 계약](spring-interview-report-contract.md)을 따른다.
 
 ## 3. 백엔드 인수 조건
@@ -207,7 +210,7 @@ envelope.correlation_id == 저장한 현재 분석 요청 event_id
 8. REQUESTED 중 PDF 교체/삭제가 차단되고, 동시 제출·교체에서도 제출 객체가 보존된다.
 9. PDF 없는 요청·AI PDF 실패 fallback의 정상 완료를 수용한다.
 10. 과거 리포트가 남아 있어도 최신 분석 REQUESTED 동안 analysisCompleted/면접 시작이 열리지 않는다.
-11. 면접 평가의 구형 6기준·신형 7기준 혼재, 명시적 null, 잘못된 신규 완료 결과 거부를 검증한다.
+11. 면접 평가의 단일 7기준 형식·명시적 null·구형 결과 거부와 같은 세션의 신규 결과 재수신을 검증한다.
 
 프로젝트별 전문·추출본·OCR·프로젝트별 스타터 질문 저장, 중복 분석/완료 결과 재사용은 AI 내부 구현 범위다.
 Spring에 해당 처리 로직을 별도로 구현할 필요는 없다.

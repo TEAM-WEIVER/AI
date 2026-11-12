@@ -1,7 +1,7 @@
 # 증거 기록과 종료 후 기준별 평가
 
-새 평가의 `method`는 `evidence_then_session`, 버전은
-`2026-11-11.2-evidence-boundaries-luna`다. 모든 모델 경로는 기존 Luna 설정을 사용한다.
+평가 결과는 7개 기준의 증거 기반 단일 형식만 사용하며 `method` 필드는 없다.
+현재 `evaluation_version`은 `2026-11-12.1-evidence-boundaries-luna`다. 모든 모델 경로는 기존 Luna 설정을 사용한다.
 기존 평가 신뢰성 수정(세션별 컬처 결과, 입력 잠금, 부분 성공 checkpoint)을 유지한다.
 문제 해결력·적응성의 상위 점수 경계와 출처는
 [점수 경계 문서](evaluation-score-boundaries.md)에 정리했다. 이 변경은 결과 필드와 관찰 추출 방식을 바꾸지 않는다.
@@ -89,19 +89,21 @@ superseded로 바꾼다. 일관성은 이후 답변이 나와야 비교가 가�
 ## 결과 계약과 호환
 
 RabbitMQ 이벤트 타입·봉투·라우팅 키·최상위 data 필드는 바뀌지 않는다.
-**`evaluation` 내부 결과는 신규 계약이므로 소비자의 형식 분기가 필요하다.**
-봉투의 `version`은 `"1.0"`을 유지한다. 평가 구조는 `method`, 정책은
-`evaluation_version`으로 구분한다. Spring 수신·조회 변경과 적용 순서는
+**`evaluation` 내부는 단일 계약이며 구형 결과 판독·형식 분기를 지원하지 않는다.**
+봉투의 `version`은 `"1.0"`을 유지한다. `evaluation_version`은 평가 정책과
+checkpoint 식별에 쓰는 메타데이터이며 결과 형식을 분기하는 용도가 아니다. Spring 수신·조회 변경과 적용 순서는
 [Spring 메시지 계약](spring-interview-report-contract.md)에 정리했다.
-기존 완료 보고서는 기존 숫자 계약 그대로 재사용하고, 새로 계산하는 보고서에 새 계약을 쓴다.
-HTTP `EvaluationResponse`는 구·신규 결과를 각각의 API 모델로 받는다.
+HTTP `EvaluationResponse`와 MQ 발행은 같은 단일 결과 구조만 사용한다.
+이미 저장된 구형 6기준 결과와 과거 `method` 포함 결과는 완료 캐시로 재사용하지 않는다.
+해당 세션에 평가 요청이 다시 오면 저장된 전사문으로 재평가해 같은 보고서 행을 갱신한다.
+일괄 삭제·자동 재평가 작업은 추가하지 않으며 기존 원문 답변은 변경하지 않는다.
+Spring에 남은 구형 결과도 재생성·재수신 전까지 신규 형식으로 조회할 수 없다.
 
 새 결과의 핵심 필드:
 
 ```json
 {
-  "method": "evidence_then_session",
-  "evaluation_version": "2026-11-11.2-evidence-boundaries-luna",
+  "evaluation_version": "2026-11-12.1-evidence-boundaries-luna",
   "status": "complete",
   "overall_score": null,
   "criteria_summary": {
@@ -150,7 +152,7 @@ PlannerJSONAdapter가 null을 채우며, 핵심 질문 계획 필드의 누락�
 
 검증 코드·합성 데이터·HTML 보고서는 사용자 방침에 따라 무시되는 `tests/` 아래에 둔다.
 Python 3.12 단위/계약 검증과 분리된 PostgreSQL 저장 검증을 사용한다.
-실제 Luna 품질·RabbitMQ 네트워크·Spring/프런트엔드의 신규 evidence_then_session 형식 소비는
+실제 Luna 품질·RabbitMQ 네트워크·Spring/프런트엔드의 단일 평가 형식 소비는
 별도 통합 확인 대상이다.
 
 초기 구현 확인에서는 Python 3.12 테스트 174개(로컬 170 + CI 4)가 통과했다.
@@ -164,3 +166,7 @@ DB 검증의 LLM·발행기는 모의 구현이며 실제 RabbitMQ 왕복을 검
 같은 합성 예시에 구·신 프롬프트를 각각 3회 실제 호출했다.
 목표한 두 항목의 경계 일치는 안정됐으나 다른 기준의 점수도 변했다.
 자세한 결과와 해석 한계는 [점수 경계 문서](evaluation-score-boundaries.md#동일-예시의-실제-호출-결과)를 참고한다.
+
+2026-11-12 단일 형식 전환은 `method`와 구형 점수 모델·판독을 제거한 계약 변경이다.
+루브릭·모델·평가 프롬프트는 바꾸지 않았다. 과거 `method` 포함 checkpoint를 재사용하지 않도록
+버전을 갱신했다. 이전 유료 호출 결과는 당시 정책의 검증 기록이며 이번 계약의 외부 연동 검증은 아니다.

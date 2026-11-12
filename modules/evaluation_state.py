@@ -1,13 +1,10 @@
 """Evaluation completeness and checkpoint identity, without provider dependencies."""
 import hashlib
 import json
-import math
-
-from models.evaluation import CRITERIA
 
 
 # Bump this when the model, rubric, comparison context or scoring policy changes.
-EVALUATION_VERSION = "2026-11-11.2-evidence-boundaries-luna"
+EVALUATION_VERSION = "2026-11-12.1-evidence-boundaries-luna"
 
 
 class EvaluationIncompleteError(RuntimeError):
@@ -23,33 +20,11 @@ def evaluation_fingerprint(interview, portfolio_context="", question_contexts=No
 
 
 def is_complete_evaluation(report, expected_turns):
-    """Accept complete legacy reports, but never cached empty/partial results."""
+    """Accept only the complete seven-criterion evidence report."""
     value = report.model_dump() if hasattr(report, "model_dump") else report
-    if not isinstance(value, dict) or not expected_turns or value.get("status", "complete") != "complete":
+    if not isinstance(value, dict) or not expected_turns or value.get("status") != "complete":
         return False
-    if value.get("method") == "evidence_then_session":
-        return _complete_evidence_report(value, expected_turns)
-    summaries = value.get("criteria_summary", {})
-    if not isinstance(summaries, dict) or set(summaries) != set(CRITERIA):
-        return False
-    averages = []
-    for summary in summaries.values():
-        if not isinstance(summary, dict):
-            return False
-        scores = summary.get("scores_per_turn", [])
-        if not isinstance(scores, list) or len(scores) != expected_turns or any(type(s) not in (int, float) or not math.isfinite(s) or not 1 <= s <= 5 for s in scores):
-            return False
-        if any(not isinstance(summary.get(key), list) or len(summary[key]) != expected_turns
-                for key in ("rationales", "reasonings", "evidence_quotes")):
-            return False
-        if any(not isinstance(r, str) or not r.strip() for r in summary["rationales"]):
-            return False
-        average = summary.get("average_score")
-        if type(average) not in (int, float) or not math.isclose(average, sum(scores)/len(scores), abs_tol=1e-9):
-            return False
-        averages.append(average)
-    overall = value.get("overall_score")
-    return type(overall) in (int, float) and math.isclose(overall, sum(averages)/len(averages), abs_tol=1e-9)
+    return _complete_evidence_report(value, expected_turns)
 
 
 def _complete_evidence_report(value, expected_turns):
