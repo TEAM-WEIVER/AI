@@ -46,8 +46,14 @@ class Experience(BaseModel):
     position_title: str
     employment_type: str
     start_date: str
-    end_date: str
-    responsibilities: str
+    end_date: Optional[str] = None
+    responsibilities: Optional[str] = None
+
+class Award(BaseModel):
+    id: int
+    award_name: str
+    issuer: Optional[str] = None
+    award_date: str
 
 class EssayItem(BaseModel):
     id: int
@@ -75,6 +81,7 @@ class ApplicantProfileChangedData(BaseModel):
     experiences: list[Experience]
     certifications: list[str]
     essay: list[EssayItem]
+    awards: list[Award] = Field(default_factory=list)
     portfolio: Optional[ProfilePortfolioData] = None
 
 class ApplicantProfileChangedEvent(EventEnvelope[ApplicantProfileChangedData]):
@@ -103,6 +110,7 @@ class ApplicantAnalysisCompletedData(BaseModel):
     skill_tags: List[str]
     job: str
     role: str
+    portfolio_status: Literal["pdf", "none", "unavailable"]
 
 class ApplicantAnalysisCompletedEvent(EventEnvelope[ApplicantAnalysisCompletedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_COMPLETED]

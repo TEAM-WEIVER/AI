@@ -10,7 +10,7 @@ from models.database import (ApplicantProfile, ApplicantAnalysisState, Portfolio
                              UserEmbedding, UserSkillKeyword)
 from modules.portfolio import PortfolioProcessingError
 from modules.portfolio_documents import extract_s3_portfolio_document
-from services.portfolio import run_db_task
+from services.portfolio import completed_analysis_result, run_db_task
 
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,12 @@ class AnalysisCheckpoint:
 
 
 def submission_fingerprint(event):
-    content = json.dumps(event.data.model_dump(mode="json"), sort_keys=True,
+    data = event.data.model_dump(mode="json")
+    # An empty default must not invalidate submissions stored before awards.
+    # Nonempty awards participate in the immutable input, in their given order.
+    if not data.get("awards"):
+        data.pop("awards", None)
+    content = json.dumps(data, sort_keys=True,
                          ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(content.encode()).hexdigest()
 
@@ -41,7 +46,7 @@ def stored_checkpoint(db, event):
         return AnalysisCheckpoint(obsolete=True)
     if state.input_sha256 != submission_fingerprint(event):
         raise ValueError("Analysis submission version input changed.")
-    return AnalysisCheckpoint(completed_result=deepcopy(state.completed_result))
+    return AnalysisCheckpoint(completed_result=completed_analysis_result(state))
 
 
 async def extract_submission_document(event):
@@ -84,6 +89,7 @@ def persist_checkpoint(db, event, portfolio_status, document, embedding):
     profile.experiences = [item.model_dump() for item in data.experiences]
     profile.certifications = list(data.certifications)
     profile.essays = [item.model_dump() for item in data.essay]
+    profile.awards = [item.model_dump() for item in data.awards]
 
     row = db.query(UserEmbedding).filter(UserEmbedding.user_id == data.applicant_id,
                                          UserEmbedding.category == "profile").first()
@@ -129,7 +135,7 @@ def complete_submission(db, event, result):
             or state.input_sha256 != submission_fingerprint(event)):
         raise ValueError("Analysis submission changed before completion.")
     if state.completed_result is not None:
-        return deepcopy(state.completed_result)
-    state.completed_result = result
+        return completed_analysis_result(state)
+    state.completed_result = dict(deepcopy(result), portfolio_status=state.portfolio_status)
     db.flush()
-    return deepcopy(result)
+    return completed_analysis_result(state)
