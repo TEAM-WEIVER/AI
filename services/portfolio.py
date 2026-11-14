@@ -118,6 +118,15 @@ def _selection_reason(project, question):
     return result
 
 
+def completed_analysis_result(snapshot):
+    if snapshot.completed_result is None:
+        return None
+    result = deepcopy(snapshot.completed_result)
+    # The extraction checkpoint is authoritative, including pre-field caches.
+    result["portfolio_status"] = snapshot.portfolio_status
+    return result
+
+
 def analysis_portfolio_source(db, applicant_id):
     snapshot = db.query(ApplicantAnalysisState).filter(
         ApplicantAnalysisState.applicant_id == applicant_id).populate_existing().one_or_none()
@@ -132,7 +141,7 @@ def analysis_portfolio_source(db, applicant_id):
             file_key += "?versionId=" + quote(snapshot.portfolio_file["version_id"], safe="")
     return {"version": (snapshot.submission_version, snapshot.input_sha256),
             "request_event_id": snapshot.request_event_id, "occurred_at": snapshot.request_occurred_at,
-            "completed_result": deepcopy(snapshot.completed_result),
+            "completed_result": completed_analysis_result(snapshot),
             "file_key": file_key, "document": deepcopy(snapshot.document)}
 
 

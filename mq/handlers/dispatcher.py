@@ -173,9 +173,11 @@ async def handle_applicant_analysis(
     channel: aio_pika.abc.AbstractChannel,
 ):
     data = request_event.data
+    essays = [item.model_dump() for item in data.essay]
+    awards = [item.model_dump() for item in data.awards]
     profile_text = _build_profile_text([item.model_dump() for item in data.educations],
         [item.model_dump() for item in data.experiences], list(data.certifications),
-        [item.model_dump() for item in data.essay])
+        essays, awards)
     checkpoint = await prepare_submission(db, request_event, profile_text, Embedding.model.encode)
     if checkpoint.obsolete:
         await run_db_task(db.rollback)
@@ -195,7 +197,11 @@ async def handle_applicant_analysis(
         await _publish_applicant_analysis(request_event, result, channel)
         return
 
-    turns = _essay_turns([item.model_dump() for item in data.essay], fallback_text=profile_text)
+    turns = _essay_turns(essays, fallback_text=profile_text)
+    if awards and any(item.get("question") or item.get("answer") for item in essays):
+        # Include awards in the existing extraction call, without another call.
+        turns[0] = Turn(question=turns[0].question,
+            answer=f"{turns[0].answer}\n\n[수상 이력]\n{_award_text(awards)}")
     if analysis.source_kind!="profile":
         turns.append(Turn(
             question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?",
@@ -204,10 +210,9 @@ async def handle_applicant_analysis(
         profile_text = f"{profile_text}\n\n{analysis.portfolio_text}"
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
-    result = ApplicantAnalysisCompletedData(applicant_id=data.applicant_id,
-        submission_version=data.submission_version, skill_tags=skill_tags or user_provided_tags,
-        job="DEVELOPER", role=_infer_role(profile_text))
-    saved_result = await run_db_task(complete_submission, db, request_event, result.model_dump())
+    result_data = dict(applicant_id=data.applicant_id, submission_version=data.submission_version,
+        skill_tags=skill_tags or user_provided_tags, job="DEVELOPER", role=_infer_role(profile_text))
+    saved_result = await run_db_task(complete_submission, db, request_event, result_data)
     result = ApplicantAnalysisCompletedData.model_validate(saved_result)
     await run_db_task(db.commit)
     await _publish_applicant_analysis(request_event, result, channel)
@@ -628,11 +633,17 @@ def _essay_text(essays: list[dict]) -> str:
     )
 
 
+def _award_text(awards: list[dict]) -> str:
+    return "\n".join(" | ".join(str(item[key]) for key in ("award_name", "issuer", "award_date")
+        if item.get(key)) for item in awards)
+
+
 def _build_profile_text(
     educations: list[dict],
     experiences: list[dict],
     certifications: list[str],
     essays: list[dict],
+    awards: list[dict] | None = None,
 ) -> str:
     return "\n\n".join(
         part
@@ -641,6 +652,7 @@ def _build_profile_text(
             _experience_text(experiences),
             ", ".join(certifications),
             _essay_text(essays),
+            _award_text(awards or []),
         ]
         if part
     )
@@ -652,6 +664,7 @@ def _profile_text(profile: ApplicantProfile) -> str:
         profile.experiences or [],
         profile.certifications or [],
         profile.essays or [],
+        getattr(profile, "awards", None) or [],
     )
 
 

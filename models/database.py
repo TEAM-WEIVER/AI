@@ -86,6 +86,7 @@ class ApplicantProfile(Base):
     experiences = Column(JSONB, nullable=False, default=list)
     certifications = Column(JSONB, nullable=False, default=list)
     essays = Column(JSONB, nullable=False, default=list)
+    awards = Column(JSONB, nullable=False, default=list)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 class InterviewQuestion(Base):
