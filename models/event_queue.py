@@ -181,7 +181,7 @@ class InterviewReportCompletedData(BaseModel):
     applicant_name: str
     skill_tags: List[str]
     user_provided_tags: List[str]
-    evaluation: Dict[str, Any] # criteria_summary, overall_score 등 복잡한 구조
+    evaluation: Dict[str, Any]  # 7개 기준의 증거 기반 평가 결과 (단일 형식)
     extracted_culturefit: ExtractionCultureResult
     culture_axis: Dict[str, float]
 

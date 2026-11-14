@@ -115,6 +115,8 @@ class InterviewTranscript(Base):
     applicant_id = Column(Integer, nullable=False, index=True)
     skill_interview = Column(JSONB, nullable=False)
     culture_interview = Column(JSONB, nullable=False)
+    culture_result = Column(JSONB, nullable=True)
+    evaluation_progress = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -133,6 +135,7 @@ class InterviewReport(Base):
     evaluation = Column(JSONB, nullable=False)
     request_event_id = Column(String, nullable=False)
     context_snapshot = Column(JSONB, nullable=True)
+    culture_result = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 

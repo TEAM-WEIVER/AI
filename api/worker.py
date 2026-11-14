@@ -2,11 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException
 import asyncio
 from sqlalchemy.orm import Session
 
-from models.evaluation import EvalResponse
 from models.schemas import *
 from models.database import UserEmbedding, UserCulturefitEmbedding
 from modules.extract import ResumeExtractionModule, InterviewExtractionModule
 from modules.evaluation import EvalModule
+from modules.evaluation_state import EvaluationIncompleteError, require_complete_evaluation
 from modules.embedding import Embedding
 from modules.interview import Interview
 from services.worker import *
@@ -190,11 +190,15 @@ async def evaluate_interview(
     results = await asyncio.gather(task_keywords, task_evaluation)
     user_provided_tags, tags = results[0]
     response = results[1]
+    try:
+        require_complete_evaluation(response, len(req.skill_interview.turns))
+    except EvaluationIncompleteError:
+        raise HTTPException(503, "Interview evaluation is incomplete. Please retry later.") from None
 
     return {
         "user_id": req.user_id,
         "user_name": req.user_name,
         "skill_tags": tags,
         "user_provided_tags": user_provided_tags,
-        "evaluation": response
+        "evaluation": response.model_dump()
     }

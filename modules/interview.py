@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from contextlib import contextmanager
 import json
 from typing import Optional
 
@@ -15,6 +16,14 @@ from signatures.interview import (
 from models.schemas import InterviewResponse, InterviewHistoryEntry
 from models.database import InterviewSession
 from modules.llm import use_fast_lm, use_reasoning_lm
+from modules.assessment_policy import assessment_plan
+
+
+@contextmanager
+def _planner_lm_context():
+    from modules.interview_adapter import PlannerJSONAdapter
+    with use_reasoning_lm(), dspy.context(adapter=PlannerJSONAdapter()):
+        yield
 
 
 TECHNICAL_MAIN_QUESTION_COUNT = 3
@@ -228,7 +237,8 @@ def legacy_state_for_code(question_code: str) -> int:
 class Interview:
     def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int,
                  technical_question_count: int = TECHNICAL_MAIN_QUESTION_COUNT, starter_questions: Optional[list[dict]] = None,
-                 portfolio_question_number: int | None = None):
+                 portfolio_question_number: int | None = None, assessment_plans=None,
+                 evidence_context: str = "", evidence_schema: str = ""):
         _build_regular_slots(technical_question_count, portfolio_question_number)
         self.technical_question_count=technical_question_count
         self.portfolio_question_number=portfolio_question_number
@@ -245,6 +255,10 @@ class Interview:
         self.name = name
         self.session_id = session_id
         self.user_id = user_id
+        self.assessment_plans = dict(assessment_plans or {})
+        self.evidence_context = evidence_context
+        self.evidence_schema = evidence_schema
+        self.evidence_observations = None
 
     def _create_new_session(self) -> int:
         new_session = InterviewSession(user_id=self.user_id)
@@ -360,6 +374,7 @@ class Interview:
         slot = _slot_for_code(question_code,self.technical_question_count,self.portfolio_question_number)
         starter=self._starter_for_slot(slot)
         if slot.slot_type=="technical_main" and starter:
+            self.assessment_plans[slot.code] = self._assessment_plan(slot)
             return f"{self._opening(slot)} {starter['question']}".strip()
         previous_question, previous_answer = self._last_interview_parts(last_interview)
         plan = await self._plan_question(
@@ -405,9 +420,9 @@ class Interview:
         asked_questions: str,
     ):
         planner = dspy.ChainOfThought(InterviewPlannerSignature)
-        return await asyncio.wait_for(
+        result = await asyncio.wait_for(
             self._run_lm_task(
-                use_reasoning_lm,
+                _planner_lm_context,
                 planner,
                 role=self.role or self.job,
                 essays=self.essays or "",
@@ -421,9 +436,24 @@ class Interview:
                 portfolio_context=self._portfolio_context(slot),
                 starter_question=(self._starter_for_slot(slot) or {}).get("question",""),
                 starter_purpose=(self._starter_for_slot(slot) or {}).get("purpose",""),
+                assessment_plan=json.dumps(self._assessment_plan(slot), ensure_ascii=False) if slot.phase == "technical" else "",
+                evidence_context=self.evidence_context,
+                evidence_schema=self.evidence_schema,
             ),
             timeout=30.0,
         )
+        if slot.phase == "technical":
+            self.assessment_plans[slot.code] = self._assessment_plan(slot, result)
+        self.evidence_observations = getattr(result, "evidence_observations", None)
+        return result
+
+    def _assessment_plan(self, slot, result=None):
+        starter = self._starter_for_slot(slot)
+        root = self.assessment_plans.get(f"S_{slot.question_number:02d}_00") or {}
+        return assessment_plan(slot.code, portfolio=bool(starter),
+            topic=root.get("topic") or (starter or {}).get("project_title", "")
+                or (self._response_text(result, "focus_topic") if result is not None else ""),
+            intent=self._response_text(result, "question_intent") if result is not None else "")
 
     async def _generate_technical_question(
         self,
@@ -443,8 +473,9 @@ class Interview:
                 slot_type=slot.slot_type,
                 asked_questions=asked_questions,
                 interview_history=interview_history,
-                focus_topic=self._response_text(plan, "focus_topic"),
+                focus_topic=(self.assessment_plans.get(slot.code) or {}).get("topic") or self._response_text(plan, "focus_topic"),
                 question_intent=self._response_text(plan, "question_intent"),
+                assessment_plan=json.dumps(self.assessment_plans.get(slot.code) or self._assessment_plan(slot), ensure_ascii=False),
                 portfolio_context=self._portfolio_context(slot),
                 starter_question=(self._starter_for_slot(slot) or {}).get("question",""),
                 starter_purpose=(self._starter_for_slot(slot) or {}).get("purpose",""),

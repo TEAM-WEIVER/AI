@@ -1,5 +1,5 @@
-from pydantic import BaseModel, RootModel, Field
-from typing import List, Optional, Dict
+from pydantic import BaseModel, ConfigDict, RootModel, Field
+from typing import List, Optional, Dict, Literal
 
 from models.extract import ExtractionCultureResult
 
@@ -89,25 +89,41 @@ class EvaluationRequest(BaseModel):
     skill_interview: InterviewData
 
 class EvaluationCriteriaDetail(BaseModel):
-    average_score: float = Field(..., description="해당 기준의 평균 점수")
-    scores_per_turn: List[float] = Field(..., description="턴별 점수 리스트")
-    rationales: List[str] = Field(..., description="점수 부여에 대한 핵심 근거")
-    reasonings: List[str] = Field(..., description="상세 추론 과정 (Chain of Thought)")
-    evidence_quotes: List[Optional[str]] = Field(..., description="답변에서 인용한 증거 문장 (없을 경우 null 포함 가능)")
+    model_config = ConfigDict(extra="forbid")
+
+    criterion: Literal["consistency", "logic", "adaptability", "problem_solving", "collaboration", "learning", "technical_accuracy"]
+    assessment_status: Literal["scored", "not_observed", "insufficient_evidence", "insufficient_input", "reference_required"]
+    score: Optional[int] = Field(default=None, ge=1, le=5, strict=True)
+    rationale: str
+    evidence_ids: List[str]
+    context_evidence_ids: List[str] = Field(default_factory=list)
+    measurement_scope: str
+    limitations: List[str]
+
 
 class EvaluationResult(BaseModel):
-    criteria_summary: Dict[str, EvaluationCriteriaDetail] = Field(
-        ..., 
-        description="평가 기준별 상세 결과 (Key: consistency, logic, adaptability 등)"
-    )
-    overall_score: float = Field(..., description="전체 종합 평균 점수")
+    """The single supported evaluation transport format."""
+    model_config = ConfigDict(extra="forbid")
+
+    evaluation_version: str
+    input_sha256: str
+    turn_count: int
+    status: Literal["complete"]
+    overall_score: None = None
+    criteria_summary: Dict[str, EvaluationCriteriaDetail]
+    blocks: List[dict]
+    evidence: List[dict]
+    measurement_coverage: Dict[str, Dict[str, int]]
+    coverage: Dict[str, int]
+    assessment_error_type: None = None
+
 
 class EvaluationResponse(BaseModel):
     user_id: int = Field(..., description="사용자 ID")
     user_name: str = Field(..., description="사용자 이름")
     skill_tags: List[str] = Field(..., description="추출된 스킬 태그 리스트")
     user_provided_tags: List[str] = Field(..., description="사용자가 직접 입력한 태그 리스트")
-    evaluation: EvaluationResult = Field(..., description="상세 평가 결과 객체")
+    evaluation: EvaluationResult = Field(..., description="7개 기준의 증거 기반 평가 결과")
 
 # endregion
 
