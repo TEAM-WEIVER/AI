@@ -148,6 +148,9 @@ class ApplicantAnalysisState(Base):
     __tablename__ = "applicant_analysis_states"
     __table_args__ = (
         CheckConstraint("portfolio_status IN ('pdf','none','unavailable')", name="ck_analysis_portfolio_status"),
+        CheckConstraint("portfolio_issue IS NULL OR (portfolio_status = 'unavailable' AND portfolio_issue IN "
+                        "('encrypted','too_many_pages','text_too_long','no_text','unreadable'))",
+                        name="ck_analysis_portfolio_issue"),
         CheckConstraint("submission_version >= 1", name="ck_analysis_submission_version"),
     )
 
@@ -157,6 +160,7 @@ class ApplicantAnalysisState(Base):
     request_occurred_at = Column(DateTime(timezone=True), nullable=False)
     input_sha256 = Column(String(64), nullable=False)
     portfolio_status = Column(String(20), nullable=False)
+    portfolio_issue = Column(String(20), nullable=True)
     portfolio_file = Column(_PORTFOLIO_JSON, nullable=True)
     document = Column(_PORTFOLIO_JSON, nullable=True)
     completed_result = Column(_PORTFOLIO_JSON, nullable=True)

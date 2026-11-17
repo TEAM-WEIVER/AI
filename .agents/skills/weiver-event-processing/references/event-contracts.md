@@ -11,8 +11,20 @@
 - `mq/producer.py` publishes persistent JSON messages with broker confirms.
 
 The consumer uses one delivery with bounded in-process retries. Pydantic
-validation failures are rejected immediately; other failures are rolled back,
-retried with backoff, and rejected to the DLQ after the limit.
+validation failures and a conflicting resubmission (same applicant analysis
+version, different content) are rejected immediately; other failures are rolled
+back, retried with backoff, and rejected to the DLQ after the limit.
+
+An `APPLICANT_ANALYSIS_REQUESTED` that exhausts its retries first gets an
+`APPLICANT_ANALYSIS_COMPLETED` with `outcome=FAILED` and `error.stage` /
+`error.code` (`services/analysis_errors.py`), then goes to the DLQ. Immediate
+rejections and unreadable bodies get no result; Spring's timeout covers them.
+A `FAILED` result is never stored, so a redelivery can still succeed.
+
+Problems with the portfolio file itself (`PortfolioProcessingError.issue`) are
+not failures: the analysis finishes with `portfolio_status=unavailable` and
+`portfolio_issue`. S3 download failures (`PortfolioDownloadError`) and
+unexpected errors are retried instead.
 
 ## Envelope
 

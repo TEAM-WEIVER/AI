@@ -104,13 +104,23 @@ class ApplicantAnalysisRequestedData(ApplicantProfileChangedData):
 class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_REQUESTED]
 
+class ApplicantAnalysisError(BaseModel):
+    stage: Literal["PROFILE_SAVE", "EMBEDDING", "PORTFOLIO_DOWNLOAD", "PORTFOLIO_ANALYSIS", "ANALYSIS"]
+    code: Literal["S3_DOWNLOAD_FAILED", "LLM_UNAVAILABLE", "DB_ERROR", "INTERNAL"]
+
 class ApplicantAnalysisCompletedData(BaseModel):
     applicant_id: int
     submission_version: int = Field(ge=1)
-    skill_tags: List[str]
-    job: str
-    role: str
-    portfolio_status: Literal["pdf", "none", "unavailable"]
+    # Results stored before `outcome` existed were all successes.
+    outcome: Literal["SUCCEEDED", "FAILED"] = "SUCCEEDED"
+    # A FAILED result carries only `error`; the analysis fields are null.
+    skill_tags: Optional[List[str]] = None
+    job: Optional[str] = None
+    role: Optional[str] = None
+    portfolio_status: Optional[Literal["pdf", "none", "unavailable"]] = None
+    # Only with portfolio_status="unavailable": why the file could not be read.
+    portfolio_issue: Optional[Literal["encrypted", "too_many_pages", "text_too_long", "no_text", "unreadable"]] = None
+    error: Optional[ApplicantAnalysisError] = None
 
 class ApplicantAnalysisCompletedEvent(EventEnvelope[ApplicantAnalysisCompletedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_COMPLETED]

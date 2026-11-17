@@ -25,6 +25,9 @@ MAX_PAGE_CHARS=100_000
 MAX_DOCUMENT_CHARS=300_000
 MAX_OUTPUT_BYTES=8*1024*1024
 MAX_WORKER_RSS=768*1024*1024
+# Only these fixed reason strings leave the worker; other messages could carry document content.
+WORKER_REASONS={"encrypted_pdf","page_limit","no_pages","file_size_limit","invalid_magic_bytes",
+                "geometry_text_limit","extracted_text_limit","ocr_text_limit","ocr_output_limit"}
 BULLET = re.compile(r"^\s*(?:[-*•●▪▶]|\d+[.)])\s*")
 
 
@@ -266,5 +269,6 @@ if __name__ == "__main__":
         worker_limits()
         data=worker(json.loads(args.job.read_text()))
     except Exception as error:
-        data={"status":"error","error_type":type(error).__name__}
+        reason=str(error) if str(error) in WORKER_REASONS else "unknown"
+        data={"status":"error","error_type":type(error).__name__,"reason":reason}
     dump(args.result,data)

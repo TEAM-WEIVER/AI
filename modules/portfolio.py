@@ -9,7 +9,19 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
 class PortfolioProcessingError(ValueError):
-    """Safe error text: never include S3 URLs, provider errors, or document content."""
+    """A problem with the portfolio file itself; retrying cannot fix it.
+
+    Safe error text: never include S3 URLs, provider errors, or document content.
+    `issue` is the portfolio_issue value reported to Spring.
+    """
+
+    def __init__(self, message, issue="unreadable"):
+        super().__init__(message)
+        self.issue = issue
+
+
+class PortfolioDownloadError(Exception):
+    """The S3 download failed (outage, credentials, network). Retry; do not report a file issue."""
 
 
 def parse_s3_location(file_key: str) -> tuple[str, str]:
@@ -81,7 +93,7 @@ def download_s3_portfolio_pdf(bucket: str, key: str, version_id: str | None = No
     except PortfolioProcessingError:
         raise
     except Exception:
-        raise PortfolioProcessingError("Could not download the portfolio PDF from S3.") from None
+        raise PortfolioDownloadError("Could not download the portfolio PDF from S3.") from None
 
     if not content or len(content) > MAX_PDF_BYTES:
         raise PortfolioProcessingError("Portfolio PDF is empty or exceeds the 10 MiB limit.")

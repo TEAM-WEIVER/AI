@@ -59,6 +59,7 @@ from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
 from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
 from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint
+from services.analysis_errors import analysis_stage, failure_reason
 from services.interview_evidence import assert_question_redelivery, prepare_live_evidence, generated_context
 
 
@@ -182,15 +183,17 @@ async def handle_applicant_analysis(
     if checkpoint.obsolete:
         await run_db_task(db.rollback)
         return
-    await run_db_task(db.commit)
+    with analysis_stage("PROFILE_SAVE"):
+        await run_db_task(db.commit)
     if checkpoint.completed_result is not None:
         result = ApplicantAnalysisCompletedData.model_validate(checkpoint.completed_result)
         await _publish_applicant_analysis(request_event, result, channel)
         return
 
-    analysis = await prepare_portfolio(db, data.applicant_id, request_event.event_id,
-        profile_text, request_event.occurred_at,
-        expected_submission=(data.submission_version, submission_fingerprint(request_event)))
+    with analysis_stage("PORTFOLIO_ANALYSIS"):
+        analysis = await prepare_portfolio(db, data.applicant_id, request_event.event_id,
+            profile_text, request_event.occurred_at,
+            expected_submission=(data.submission_version, submission_fingerprint(request_event)))
     if analysis.completed_result is not None:
         await run_db_task(db.rollback)
         result = ApplicantAnalysisCompletedData.model_validate(analysis.completed_result)
@@ -211,10 +214,25 @@ async def handle_applicant_analysis(
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
     result_data = dict(applicant_id=data.applicant_id, submission_version=data.submission_version,
-        skill_tags=skill_tags or user_provided_tags, job="DEVELOPER", role=_infer_role(profile_text))
+        outcome="SUCCEEDED", error=None, skill_tags=skill_tags or user_provided_tags, job="DEVELOPER", role=_infer_role(profile_text))
     saved_result = await run_db_task(complete_submission, db, request_event, result_data)
     result = ApplicantAnalysisCompletedData.model_validate(saved_result)
     await run_db_task(db.commit)
+    await _publish_applicant_analysis(request_event, result, channel)
+
+
+async def publish_analysis_failure(raw_body, error, channel):
+    """Tell Spring an applicant analysis failed for good. Other events and unreadable bodies get no result."""
+    try:
+        request_event = EventParser.validate_json(raw_body)
+    except Exception:
+        return
+    if request_event.event_type != EventType.APPLICANT_ANALYSIS_REQUESTED:
+        return
+    stage, code = failure_reason(error)
+    result = ApplicantAnalysisCompletedData(
+        applicant_id=request_event.data.applicant_id, submission_version=request_event.data.submission_version,
+        outcome="FAILED", error={"stage": stage, "code": code})
     await _publish_applicant_analysis(request_event, result, channel)
 
 
@@ -796,11 +814,12 @@ async def _extract_and_store_skill_tags(
     skill_tags: list[str] = []
 
     for turn in turns:
-        keywords = await asyncio.to_thread(
-            SkillKeywordExtractionModule.forward,
-            question=turn.question,
-            answer=turn.answer,
-        )
+        with analysis_stage("ANALYSIS", "LLM_UNAVAILABLE"):
+            keywords = await asyncio.to_thread(
+                SkillKeywordExtractionModule.forward,
+                question=turn.question,
+                answer=turn.answer,
+            )
         canonical_tags, searchable_index_tags = normalize.IT_skills(keywords)
         user_provided_tags.extend(canonical_tags)
         skill_tags.extend(searchable_index_tags)

@@ -14,6 +14,7 @@ from models.database import ApplicantProfile, ApplicantAnalysisState, InterviewQ
 from modules.portfolio_documents import document_from_text
 from modules.portfolio_projects import build_projects
 from modules.portfolio_starters import DirectStarterQuestionPipeline
+from services.analysis_errors import analysis_stage
 from modules.portfolio_selection import FLOW_VERSION, PortfolioQuestionPlanner, eligible_candidates
 
 
@@ -124,6 +125,7 @@ def completed_analysis_result(snapshot):
     result = deepcopy(snapshot.completed_result)
     # The extraction checkpoint is authoritative, including pre-field caches.
     result["portfolio_status"] = snapshot.portfolio_status
+    result["portfolio_issue"] = snapshot.portfolio_issue
     return result
 
 
@@ -180,7 +182,8 @@ async def prepare_portfolio(db, applicant_id, request_event_id, profile_text, oc
             return _analysis(groups, current["completed_result"])
     projects = await asyncio.to_thread(build_projects, document)
     generator = DirectStarterQuestionPipeline()
-    generated = [await asyncio.to_thread(generator.forward, project) for project in projects]
+    with analysis_stage("PORTFOLIO_ANALYSIS", "LLM_UNAVAILABLE"):
+        generated = [await asyncio.to_thread(generator.forward, project) for project in projects]
     # No row lock is held while generating questions.
     # The caller owns commit/rollback; all replacements are in one savepoint.
     current = await lock_analysis_source(db, applicant_id, version)
