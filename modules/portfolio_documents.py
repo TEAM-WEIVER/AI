@@ -16,6 +16,10 @@ from modules.portfolio_preprocessing import (
 
 
 MAX_TEXT_CHARS=100_000
+# Worker rejection reasons that map to a portfolio_issue; anything else is "unreadable".
+WORKER_REASON_ISSUES={"encrypted_pdf":"encrypted","page_limit":"too_many_pages",
+                      "extracted_text_limit":"text_too_long","geometry_text_limit":"text_too_long",
+                      "ocr_text_limit":"text_too_long"}
 DOCUMENT_OCR_BUDGET_SECONDS=300
 _pdf_slot=threading.BoundedSemaphore(1)
 
@@ -29,12 +33,7 @@ def extract_portfolio_document(file_key):
 
 
 def extract_s3_portfolio_document(bucket, key, version_id=None):
-    try:
-        return extract_pdf_document(download_s3_portfolio_pdf(bucket, key, version_id))
-    except PortfolioProcessingError:
-        raise
-    except Exception:
-        raise PortfolioProcessingError("Could not extract the portfolio PDF.") from None
+    return extract_pdf_document(download_s3_portfolio_pdf(bucket, key, version_id))
 
 
 def extract_pdf_document(content):
@@ -46,7 +45,8 @@ def extract_pdf_document(content):
         job={"id":"portfolio","input":str(source),"folder":str(folder),"operation":"parse"}
         parsed=isolated(job,root,60)
         if parsed["status"]!="ok":
-            raise PortfolioProcessingError("PDFium parsing failed, timed out, or rejected the PDF.")
+            raise PortfolioProcessingError("PDFium parsing failed, timed out, or rejected the PDF.",
+                                           WORKER_REASON_ISSUES.get(parsed.get("reason"),"unreadable"))
         pages=[];total=0;deadline=time.monotonic()+DOCUMENT_OCR_BUDGET_SECONDS
         for row in parsed["pages"]:
             number=row["page"];stem=f"page_{number:03d}"
@@ -63,7 +63,7 @@ def extract_pdf_document(content):
             height=ocr_run["pages"][0]["height"] if selected=="ocr" else row["height"]
             text=normalize(chosen);total+=len(raw)+len(ocr or "")
             if total>MAX_TEXT_CHARS*3:
-                raise PortfolioProcessingError("Portfolio extracted text exceeds the character limit.")
+                raise PortfolioProcessingError("Portfolio extracted text exceeds the character limit.","text_too_long")
             if not text and ocr_run and ocr_run["status"]!="ok":
                 raise PortfolioProcessingError("OCR is required but unavailable, failed, or timed out.")
             warnings=[]
@@ -83,9 +83,9 @@ def extract_pdf_document(content):
             page["cleaned"]=cleaned
         full=pages_text(pages)
         if not any(p["cleaned"].strip() for p in pages):
-            raise PortfolioProcessingError("Portfolio contains no usable text after OCR.")
+            raise PortfolioProcessingError("Portfolio contains no usable text after OCR.","no_text")
         if len(full)>MAX_TEXT_CHARS:
-            raise PortfolioProcessingError("Portfolio text exceeds the character limit.")
+            raise PortfolioProcessingError("Portfolio text exceeds the character limit.","text_too_long")
         return {"status":"ok","sha256":hashlib.sha256(content).hexdigest(),"pages":pages,
                 "parse":{k:v for k,v in parsed.items() if k!="pages"},
                 "full_text":full,"source_kind":"pdf","warnings":[]}
@@ -93,7 +93,7 @@ def extract_pdf_document(content):
 
 def document_from_text(text, source_kind="profile"):
     """One logical page for a profile without a PDF."""
-    if len(text)>MAX_TEXT_CHARS:raise PortfolioProcessingError("Portfolio text exceeds the character limit.")
+    if len(text)>MAX_TEXT_CHARS:raise PortfolioProcessingError("Portfolio text exceeds the character limit.","text_too_long")
     pages=[{"page":1,"cleaned":normalize(text),"selected":"text","geometry":[],"height":1000,
             "links":[],"warnings":[]}]
     return {"status":"ok","sha256":hashlib.sha256(text.encode()).hexdigest(),"pages":pages,

@@ -31,6 +31,16 @@
    ```
    PR 본문은 `.github/PULL_REQUEST_TEMPLATE.md`에서 생성되므로 직접 본문을 쓰지 않는다.
 
+## 브랜치 시작
+
+사용자가 "WEI-숫자 진행해줘"처럼 이슈 키만 알려줘도 아래 절차를 따른다.
+
+- 현재 브랜치가 `claude/`로 시작하면(worktree 자동 생성) 작업 전에
+  `git branch -m type/WEI-숫자-영문-slug`로 이름을 바꾼다.
+- 이슈 키는 사용자 메시지의 `WEI-숫자`를 쓴다. type이나 영문 slug를 알 수 없으면 사용자에게 묻는다.
+- 이미 있는 이슈에는 `start-linear-work.sh`를 쓰지 않는다. worktree에서는 `git switch main`이 막힌다.
+- 커밋은 항상 위 커밋 형식(`type: WEI-숫자 한글 요약`)을 따른다.
+
 ## 기여자 표기 금지
 
 - 커밋, PR 제목·본문 어디에도 `Co-Authored-By`, `Generated with Claude Code`, Claude·Codex·GPT·Copilot
