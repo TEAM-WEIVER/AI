@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Removes AI attribution trailers so commits list only human contributors.
+set -euo pipefail
+msg_file="$1"
+pattern='^[[:space:]]*(co-authored-by:.*(claude|anthropic|codex|openai|chatgpt|gpt|copilot)|.*generated (with|by) .*(claude|codex|chatgpt|gpt|copilot)|.*claude-session:|.*https://claude\.(ai|com)/code)'
+if grep -Eiq "$pattern" "$msg_file"; then
+  tmp="$(mktemp)"
+  grep -Eiv "$pattern" "$msg_file" > "$tmp" || true
+  # Trim trailing blank lines left behind by removed trailers.
+  python3 - "$tmp" "$msg_file" <<'PY'
+import sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(encoding="utf-8").rstrip() + "\n"
+Path(sys.argv[2]).write_text(text, encoding="utf-8")
+PY
+  rm -f "$tmp" 2>/dev/null || true
+  echo "commit-msg: AI 공동작성자/서명 줄을 제거했습니다." >&2
+fi
+author="$(git var GIT_AUTHOR_IDENT)"
+if printf '%s' "$author" | grep -Eiq 'claude|anthropic|codex|openai|copilot'; then
+  echo "commit-msg: 작성자가 AI 계정입니다 ($author). git user.name/user.email을 확인하세요." >&2
+  exit 1
+fi

@@ -174,7 +174,8 @@ def create_issue(args: argparse.Namespace) -> dict:
     if not payload["success"]:
         raise SystemExit("Linear 이슈 생성에 실패했습니다.")
     issue = payload["issue"]
-    issue["branchName"] = f"{args.type}/{issue['identifier']}-{slugify(args.title)}"
+    slug = slugify(args.slug) if args.slug else slugify(args.title)
+    issue["branchName"] = f"{args.type}/{issue['identifier']}-{slug}"
     return issue
 
 
@@ -304,6 +305,11 @@ def main() -> None:
     create_parser.add_argument("--description", default="")
     create_parser.add_argument("--priority", type=int, default=3)
     create_parser.add_argument("--type", default="feat")
+    create_parser.add_argument(
+        "--slug",
+        default=os.getenv("LINEAR_BRANCH_SLUG", ""),
+        help="English branch slug. Korean titles otherwise collapse to 'task'.",
+    )
     create_parser.add_argument("--json", action="store_true")
 
     transition_parser = subparsers.add_parser("transition")

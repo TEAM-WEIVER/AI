@@ -3,11 +3,12 @@ set -euo pipefail
 
 TITLE="${1:-}"
 TYPE="${2:-feat}"
+SLUG="${3:-${LINEAR_BRANCH_SLUG:-}}"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 LINEAR_TEAM_NAME="${LINEAR_TEAM_NAME:-Weiver}"
 
 if [ -z "$TITLE" ]; then
-  echo "사용법: ./.github/scripts/start-linear-work.sh \"작업 제목\" [feat|fix|chore|docs|test|infra]"
+  echo "사용법: ./.github/scripts/start-linear-work.sh \"작업 제목\" [feat|fix|chore|docs|test|infra] [english-branch-slug]"
   exit 1
 fi
 
@@ -22,7 +23,12 @@ ISSUE_JSON="$(python3 .github/scripts/linear_issue.py create \
   --description "${LINEAR_DESCRIPTION:-}" \
   --priority "${LINEAR_PRIORITY:-3}" \
   --type "$TYPE" \
+  --slug "$SLUG" \
   --json)"
+
+if [ -z "$SLUG" ] && ! printf '%s' "$TITLE" | grep -q '[A-Za-z0-9]'; then
+  echo "경고: 제목에 영문/숫자가 없어 브랜치 slug가 'task'가 됩니다. 세 번째 인자로 영문 slug를 넘겨주세요." >&2
+fi
 
 LINEAR_KEY="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["identifier"])' <<< "$ISSUE_JSON")"
 LINEAR_URL="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])' <<< "$ISSUE_JSON")"
