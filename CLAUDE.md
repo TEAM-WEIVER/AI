@@ -11,9 +11,10 @@
 사용자가 요청했을 때만 실행한다.
 
 1. **이슈**: 기존 Linear 이슈가 있으면 그 키(`WEI-숫자`)를 사용한다. 새 이슈가 필요하면
-   직접 브랜치를 만들지 말고 스크립트를 쓴다. 세 번째 인자로 영문 slug를 반드시 넘긴다.
+   직접 브랜치를 만들지 말고 스크립트를 쓴다. 제목에는 말머리(`[FEATURE]`, `[FIX]`, `[CHORE]`)를
+   붙이고 브랜치 type과 맞춘다(규칙 표는 `.github/WORKFLOW.md`). 세 번째 인자로 영문 slug를 반드시 넘긴다.
    ```bash
-   ./.github/scripts/start-linear-work.sh "한글 작업 제목" feat rabbitmq-integration-test
+   ./.github/scripts/start-linear-work.sh "[FEATURE] 한글 작업 제목" feat rabbitmq-integration-test
    ```
 2. **브랜치**: `type/WEI-숫자-영문-slug` (type: feat, fix, chore, docs, test, infra).
    스크립트를 못 쓰는 경우에만 `main`에서 같은 형식으로 직접 만든다.
