@@ -9,6 +9,20 @@ Linear는 작업 지휘판, GitHub는 코드와 PR 원장으로 사용한다.
 - GitHub branch: `type/WEI-숫자-작업-slug`
 - GitHub PR: 백엔드 레포의 PR 템플릿 구조를 따른다.
 
+## Linear 이슈 제목 규칙
+
+제목 앞에 말머리를 붙이고, 말머리와 브랜치 type을 맞춘다.
+
+| 말머리 | 브랜치 type | 용도 |
+|---|---|---|
+| `[FEATURE]` | `feat` | 새 기능, 기능 개선 |
+| `[FIX]` | `fix` | 버그 수정 |
+| `[CHORE]` | `chore`, `docs`, `test`, `infra` | 유지보수, 설정, 문서, 테스트, 인프라 |
+
+- 예: `[FEATURE] 포트폴리오 PDF 분석 및 면접 연동`, `[FIX] AI DLQ 바인딩을 AI 수신 패턴으로 제한`
+- 말머리 뒤에는 한글 한 줄 요약을 쓴다. 이슈 키(`WEI-숫자`)는 제목에 넣지 않는다.
+- Linear 라벨(Feature, Bug, Improvement)은 선택이며 말머리를 대체하지 않는다.
+
 ## 작업 시작
 
 Linear 이슈가 이미 있으면 해당 이슈 키로 브랜치를 만든다.

@@ -27,6 +27,17 @@ if [ -z "$LINEAR_KEY" ]; then
   exit 1
 fi
 
+BRANCH_TYPE="${BRANCH%%/*}"
+BRANCH_SLUG="${BRANCH#*/}"
+BRANCH_SLUG="${BRANCH_SLUG#"$LINEAR_KEY"}"
+BRANCH_SLUG="${BRANCH_SLUG#-}"
+if [ "$BRANCH_TYPE" = "$BRANCH" ]; then
+  BRANCH_TYPE="chore"
+fi
+# Commit-style title, e.g. "fix: WEI-13 applicant-analysis-contract". Override with PR_TITLE.
+PR_TITLE="${PR_TITLE:-$BRANCH_TYPE: $LINEAR_KEY ${BRANCH_SLUG:-update}}"
+PR_SUMMARY="${PR_SUMMARY:-${BRANCH#*/}}"
+
 PR_TEMPLATE="$REPO_ROOT/.github/PULL_REQUEST_TEMPLATE.md"
 if [ ! -f "$PR_TEMPLATE" ]; then
   echo "PR 템플릿을 찾을 수 없습니다: $PR_TEMPLATE"
@@ -36,7 +47,7 @@ fi
 PR_BODY_FILE="$(mktemp "${TMPDIR:-/tmp}/weiver-pr-body.XXXXXX")"
 trap 'rm -f -- "$PR_BODY_FILE"' EXIT
 
-python3 - "$PR_TEMPLATE" "$PR_BODY_FILE" "$LINEAR_KEY" "$LINEAR_WORKSPACE_SLUG" "${BRANCH#*/}" <<'PY'
+python3 - "$PR_TEMPLATE" "$PR_BODY_FILE" "$LINEAR_KEY" "$LINEAR_WORKSPACE_SLUG" "$PR_SUMMARY" <<'PY'
 from pathlib import Path
 import re
 import sys
@@ -68,7 +79,7 @@ git push -u origin "$BRANCH"
 if ! command -v gh >/dev/null 2>&1; then
   echo "GitHub CLI(gh)가 없어 PR을 자동 생성하지 못했습니다."
   echo "다음 명령으로 PR을 생성하세요:"
-  echo "gh pr create --base \"$BASE_BRANCH\" --head \"$BRANCH\" --title \"$LINEAR_KEY ${BRANCH#*/}\" --body \"<PR body>\""
+  echo "gh pr create --base \"$BASE_BRANCH\" --head \"$BRANCH\" --title \"$PR_TITLE\" --body \"<PR body>\""
   echo "PR 본문:"
   cat "$PR_BODY_FILE"
   exit 0
@@ -82,7 +93,7 @@ else
   PR_URL="$(gh pr create \
     --base "$BASE_BRANCH" \
     --head "$BRANCH" \
-    --title "$LINEAR_KEY ${BRANCH#*/}" \
+    --title "$PR_TITLE" \
     --body-file "$PR_BODY_FILE")"
   echo "$PR_URL"
 fi
@@ -91,7 +102,7 @@ if [ -n "${LINEAR_API_KEY:-}" ]; then
   python3 .github/scripts/linear_issue.py attach-pr \
     --issue-key "$LINEAR_KEY" \
     --pr-url "$PR_URL" \
-    --pr-title "$LINEAR_KEY ${BRANCH#*/}"
+    --pr-title "$PR_TITLE"
   python3 .github/scripts/linear_issue.py transition \
     --issue-key "$LINEAR_KEY" \
     --state "${LINEAR_REVIEW_STATE:-In Review}"

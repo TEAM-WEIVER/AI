@@ -26,3 +26,7 @@ rendered/
 extracted/
 samples/
 benchmarks/portfolio_pdf/config.yaml
+
+# Claude Code personal settings
+.claude/settings.local.json
+CLAUDE.local.md
