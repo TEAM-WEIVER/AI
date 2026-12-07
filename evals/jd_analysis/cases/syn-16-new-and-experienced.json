@@ -1,0 +1,67 @@
+{
+  "id": "syn-16-new-and-experienced",
+  "source": "synthetic",
+  "traps": [
+    "entry_or_experienced"
+  ],
+  "input": {
+    "company_name": "가상에듀",
+    "position_name": "Java 백엔드 개발자 (신입/경력)",
+    "description": "모집분야: 신입/경력\n담당업무\n- 학습관리시스템(LMS) 백엔드 개발\n\n자격요건\n- Java, Spring Framework 기반 개발 가능자\n- Git을 이용한 협업 경험\n\n우대사항\n- AWS 배포 경험\n- 정보처리기사 자격증 소지자",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "BACKEND",
+    "experience_level": {
+      "type": "ANY",
+      "min_years": null
+    },
+    "responsibilities": [
+      "학습관리시스템(LMS) 백엔드 개발"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "Java, Spring Framework 기반 개발 가능자",
+        "skills": [
+          "Java",
+          "Spring"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "Git을 이용한 협업 경험",
+        "skills": [
+          "Git"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "AWS 배포 경험",
+        "skills": [
+          "AWS"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "정보처리기사 자격증 소지자",
+        "skills": []
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "Java",
+        "Spring",
+        "Git"
+      ],
+      "PREFERRED": [
+        "AWS"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

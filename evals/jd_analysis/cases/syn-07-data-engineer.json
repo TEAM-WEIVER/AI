@@ -1,0 +1,72 @@
+{
+  "id": "syn-07-data-engineer",
+  "source": "synthetic",
+  "traps": [
+    "clean_sections"
+  ],
+  "input": {
+    "company_name": "가상리테일",
+    "position_name": "데이터 엔지니어",
+    "description": "What you'll do\n- 주문·로그 데이터 파이프라인 설계 및 운영\n- 분석가를 위한 데이터 마트 구축\n\nRequirements\n- Python, SQL 능숙자\n- Spark 또는 Airflow 기반 파이프라인 운영 경험 3년 이상\n\nNice to have\n- BigQuery 또는 Redshift 사용 경험\n- 데이터 품질 모니터링 구축 경험",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "DATA_ENGINEERING",
+    "experience_level": {
+      "type": "EXPERIENCED",
+      "min_years": 3
+    },
+    "responsibilities": [
+      "주문·로그 데이터 파이프라인 설계 및 운영",
+      "분석가를 위한 데이터 마트 구축"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "Python, SQL 능숙자",
+        "skills": [
+          "Python",
+          "SQL"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "Spark 또는 Airflow 기반 파이프라인 운영 경험 3년 이상",
+        "skills": [
+          "Spark",
+          "Airflow"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "BigQuery 또는 Redshift 사용 경험",
+        "skills": [
+          "BigQuery",
+          "Redshift"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "데이터 품질 모니터링 구축 경험",
+        "skills": []
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "Python",
+        "SQL",
+        "Spark",
+        "Airflow"
+      ],
+      "PREFERRED": [
+        "BigQuery",
+        "Redshift"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

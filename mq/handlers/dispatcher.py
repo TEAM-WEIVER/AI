@@ -834,17 +834,19 @@ def _upsert_skill_tags(db: Session, user_id: int, skill_tags: list[str]):
     if not skill_tags:
         return
 
-    existing_tags = set(
-        db.query(UserSkillKeyword.skill_tag)
+    # 대소문자만 다른 태그(예전 표기 Javascript 등)는 같은 태그로 보고 다시 넣지 않는다.
+    seen = {
+        tag.lower()
+        for (tag,) in db.query(UserSkillKeyword.skill_tag)
         .filter(UserSkillKeyword.user_id == user_id)
         .all()
-    )
-    existing_tags = {tag for (tag,) in existing_tags}
-    db.add_all([
-        UserSkillKeyword(user_id=user_id, skill_tag=tag)
-        for tag in skill_tags
-        if tag not in existing_tags
-    ])
+    }
+    new_rows = []
+    for tag in skill_tags:
+        if tag.lower() not in seen:
+            seen.add(tag.lower())
+            new_rows.append(UserSkillKeyword(user_id=user_id, skill_tag=tag))
+    db.add_all(new_rows)
 
 
 def _dedupe(values: Iterable[str]) -> list[str]:

@@ -1,0 +1,67 @@
+{
+  "id": "syn-15-english-mixed",
+  "source": "synthetic",
+  "traps": [
+    "english_mixed"
+  ],
+  "input": {
+    "company_name": "가상글로벌",
+    "position_name": "Backend Engineer (Go)",
+    "description": "Responsibilities\n- Design and build payment gateway services in Go\n- 해외 PG사 연동 및 운영\n\nQualifications\n- 5+ years of backend development experience\n- Strong experience with Go and gRPC\n- 영어로 기술 문서를 읽고 쓸 수 있는 분\n\nPreferred\n- Experience with AWS and Kubernetes in production",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "BACKEND",
+    "experience_level": {
+      "type": "EXPERIENCED",
+      "min_years": 5
+    },
+    "responsibilities": [
+      "Design and build payment gateway services in Go",
+      "해외 PG사 연동 및 운영"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "5+ years of backend development experience",
+        "skills": []
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "Strong experience with Go and gRPC",
+        "skills": [
+          "Go",
+          "gRPC"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "영어로 기술 문서를 읽고 쓸 수 있는 분",
+        "skills": []
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "Experience with AWS and Kubernetes in production",
+        "skills": [
+          "AWS",
+          "Kubernetes"
+        ]
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "Go",
+        "gRPC"
+      ],
+      "PREFERRED": [
+        "AWS",
+        "Kubernetes"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

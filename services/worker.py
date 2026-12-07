@@ -174,18 +174,20 @@ def extract_skill_keywords(user_id: int, interview_data: InterviewData, SessionL
             tags.extend(searchable_index_tags)
 
         if all_skill_data_for_upsert:
-            unique_skill_data = list({(d['user_id'], d['skill_tag']): d for d in all_skill_data_for_upsert}.values())
-            existing_tags = set(
-                db.execute(
+            # 대소문자만 다른 태그는 같은 태그로 보고 다시 넣지 않는다.
+            seen = {
+                tag.lower()
+                for tag in db.execute(
                     select(UserSkillKeyword.skill_tag)
                     .where(UserSkillKeyword.user_id == user_id)
                 ).scalars().all()
-            )
-            db.add_all([
-                UserSkillKeyword(user_id=item["user_id"], skill_tag=item["skill_tag"])
-                for item in unique_skill_data
-                if item["skill_tag"] not in existing_tags
-            ])
+            }
+            new_rows = []
+            for item in all_skill_data_for_upsert:
+                if item["skill_tag"].lower() not in seen:
+                    seen.add(item["skill_tag"].lower())
+                    new_rows.append(UserSkillKeyword(user_id=item["user_id"], skill_tag=item["skill_tag"]))
+            db.add_all(new_rows)
         
         db.commit()
         return user_provided_tags, tags

@@ -1,0 +1,70 @@
+{
+  "id": "syn-02-frontend-react-entry",
+  "source": "synthetic",
+  "traps": [
+    "entry_level"
+  ],
+  "input": {
+    "company_name": "가상러닝",
+    "position_name": "프론트엔드 개발자 (신입)",
+    "description": "[담당 업무]\n· 학습 서비스 웹 화면 개발\n· 디자이너와 협업하여 UI 컴포넌트 구현\n\n[지원 자격]\n· 신입 지원 가능\n· React, TypeScript로 웹 프로젝트를 만들어 본 분\n· HTML, CSS 기본기를 갖춘 분\n\n[우대 사항]\n· Next.js 사용 경험\n· 웹 접근성에 대한 이해",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "FRONTEND",
+    "experience_level": {
+      "type": "ENTRY",
+      "min_years": null
+    },
+    "responsibilities": [
+      "학습 서비스 웹 화면 개발",
+      "디자이너와 협업하여 UI 컴포넌트 구현"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "React, TypeScript로 웹 프로젝트를 만들어 본 분",
+        "skills": [
+          "React",
+          "TypeScript"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "HTML, CSS 기본기를 갖춘 분",
+        "skills": [
+          "HTML",
+          "CSS"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "Next.js 사용 경험",
+        "skills": [
+          "Next.js"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "웹 접근성에 대한 이해",
+        "skills": []
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "React",
+        "TypeScript",
+        "HTML",
+        "CSS"
+      ],
+      "PREFERRED": [
+        "Next.js"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

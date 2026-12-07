@@ -21,11 +21,18 @@ Dockerfile.local
 /tests/*
 !/tests/test_applicant_analysis.py
 !/tests/test_applicant_analysis_mq.py
+!/tests/test_jd_eval_scoring.py
+!/tests/test_jd_analysis.py
+!/tests/test_skill_normalize.py
 benchmark-output/
 rendered/
 extracted/
 samples/
 benchmarks/portfolio_pdf/config.yaml
+
+# Real job postings pasted for evaluation stay local.
+/evals/jd_analysis/private/
+/evals/jd_analysis/reports/
 
 # Claude Code personal settings
 .claude/settings.local.json

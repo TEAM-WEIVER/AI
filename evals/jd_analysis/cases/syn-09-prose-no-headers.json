@@ -1,0 +1,61 @@
+{
+  "id": "syn-09-prose-no-headers",
+  "source": "synthetic",
+  "traps": [
+    "no_section_headers"
+  ],
+  "input": {
+    "company_name": "가상스튜디오",
+    "position_name": "웹 풀스택 개발자",
+    "description": "저희는 크리에이터를 위한 영상 편집 웹 서비스를 만들고 있어요. 합류하시면 편집기 화면과 이를 받쳐주는 API를 함께 만들게 됩니다.\n\n함께하고 싶은 분은 React와 Node.js로 서비스를 처음부터 끝까지 만들어 본 분이에요. 경력은 따지지 않아요. 무엇보다 사용자 피드백을 듣고 빠르게 고쳐 본 경험을 중요하게 생각합니다.\n\nWebGL이나 Canvas를 다뤄 봤다면 더 반가워요.",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "FULLSTACK",
+    "experience_level": {
+      "type": "ANY",
+      "min_years": null
+    },
+    "responsibilities": [
+      "편집기 화면과 이를 받쳐주는 API를 함께 만들게 됩니다"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "React와 Node.js로 서비스를 처음부터 끝까지 만들어 본 분",
+        "skills": [
+          "React",
+          "Node.js"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "사용자 피드백을 듣고 빠르게 고쳐 본 경험",
+        "skills": []
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "WebGL이나 Canvas를 다뤄 봤다면 더 반가워요",
+        "skills": [
+          "WebGL",
+          "Canvas"
+        ]
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "React",
+        "Node.js"
+      ],
+      "PREFERRED": [
+        "WebGL",
+        "Canvas"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

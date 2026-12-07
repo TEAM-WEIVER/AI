@@ -1,0 +1,74 @@
+{
+  "id": "syn-04-inline-preferred",
+  "source": "synthetic",
+  "traps": [
+    "preferred_inside_requirements"
+  ],
+  "input": {
+    "company_name": "가상헬스",
+    "position_name": "백엔드 엔지니어",
+    "description": "이런 일을 해요\n- 병원 예약 시스템의 서버 개발\n\n이런 분을 찾아요\n- Kotlin 또는 Java로 Spring 서버를 2년 이상 개발한 분\n- PostgreSQL 사용 경험이 있는 분\n- 테스트 코드 작성을 습관화한 분\n- 헬스케어 도메인 경험이 있으면 우대합니다\n- Kubernetes 운영 경험이 있다면 더 좋아요",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "BACKEND",
+    "experience_level": {
+      "type": "EXPERIENCED",
+      "min_years": 2
+    },
+    "responsibilities": [
+      "병원 예약 시스템의 서버 개발"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "Kotlin 또는 Java로 Spring 서버를 2년 이상 개발한 분",
+        "skills": [
+          "Kotlin",
+          "Java",
+          "Spring"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "PostgreSQL 사용 경험이 있는 분",
+        "skills": [
+          "PostgreSQL"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "테스트 코드 작성을 습관화한 분",
+        "skills": []
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "헬스케어 도메인 경험이 있으면 우대합니다",
+        "skills": []
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "Kubernetes 운영 경험이 있다면 더 좋아요",
+        "skills": [
+          "Kubernetes"
+        ]
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "Kotlin",
+        "Java",
+        "Spring",
+        "PostgreSQL"
+      ],
+      "PREFERRED": [
+        "Kubernetes"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

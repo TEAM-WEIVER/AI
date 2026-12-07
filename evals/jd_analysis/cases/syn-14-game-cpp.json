@@ -1,0 +1,66 @@
+{
+  "id": "syn-14-game-cpp",
+  "source": "synthetic",
+  "traps": [
+    "clean_sections"
+  ],
+  "input": {
+    "company_name": "가상게임즈",
+    "position_name": "게임 클라이언트 프로그래머",
+    "description": "[주요 업무]\n- 신규 PC 액션 게임 클라이언트 개발\n- 전투 시스템 및 UI 구현\n\n[자격 요건]\n- C++ 개발 경력 4년 이상\n- Unreal Engine 기반 게임 개발 경험\n\n[우대 사항]\n- 셰이더 작성 경험\n- 출시한 게임 타이틀 보유",
+    "url": null
+  },
+  "gold": {
+    "ignorable": [],
+    "jd_status": "OK",
+    "job": "DEVELOPER",
+    "role": "GAME",
+    "experience_level": {
+      "type": "EXPERIENCED",
+      "min_years": 4
+    },
+    "responsibilities": [
+      "신규 PC 액션 게임 클라이언트 개발",
+      "전투 시스템 및 UI 구현"
+    ],
+    "requirements": [
+      {
+        "kind": "REQUIRED",
+        "text": "C++ 개발 경력 4년 이상",
+        "skills": [
+          "C++"
+        ]
+      },
+      {
+        "kind": "REQUIRED",
+        "text": "Unreal Engine 기반 게임 개발 경험",
+        "skills": [
+          "Unreal Engine"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "셰이더 작성 경험",
+        "skills": [
+          "Shader"
+        ]
+      },
+      {
+        "kind": "PREFERRED",
+        "text": "출시한 게임 타이틀 보유",
+        "skills": []
+      }
+    ],
+    "tech_stack": {
+      "REQUIRED": [
+        "C++",
+        "Unreal Engine"
+      ],
+      "PREFERRED": [
+        "Shader"
+      ],
+      "MENTIONED": []
+    },
+    "culture_in_jd": false
+  }
+}

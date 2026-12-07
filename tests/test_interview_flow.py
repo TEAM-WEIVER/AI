@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from pathlib import Path
 
 
 def _install_dependency_stubs():
@@ -18,7 +19,8 @@ def _install_dependency_stubs():
     sys.modules.setdefault("sqlalchemy.orm", sqlalchemy_orm)
 
     models = types.ModuleType("models")
-    models.__path__ = []
+    # Real submodules (e.g. models.skill_graph) stay importable for test modules loaded later.
+    models.__path__ = [str(Path(__file__).resolve().parents[1] / "models")]
 
     models_schemas = types.ModuleType("models.schemas")
 
