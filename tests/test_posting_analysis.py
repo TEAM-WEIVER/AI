@@ -595,9 +595,267 @@ class ServiceRegression(PostingAnalysisFixture):
         PostingAnalysisCompletedData.model_validate(result)
 
 
+STARTER = {"project_title": "주문 시스템", "question": "주문 API에서 맡은 일은 무엇인가요?", "purpose": "depth",
+           "evidence": [{"page": 1}], "selection_reason": {"project_reference": {"kind": "source_name"}}}
+# The fake judge's verdicts: R1 rests on a resume line and portfolio page 2, R2 on portfolio page 2 only.
+VERDICTS = (("R1", "MET", ("RS2", "PF2")), ("R2", "PARTIAL", ("PF2",)))
+
+
+def judged(verdicts=VERDICTS):
+    from types import SimpleNamespace
+    return SimpleNamespace(coverage=[{"requirement_id": rid, "status": status, "evidence_unit_ids": list(ids),
+                                      "note": "판정 메모"} for rid, status, ids in verdicts])
+
+
+def pdf_document():
+    pages = [{"page": n, "cleaned": text, "selected": "text", "geometry": [], "height": 1000, "links": [],
+              "warnings": []} for n, text in ((1, "사내 위키 정리 프로젝트"), (2, "결제 시스템 RDBMS 설계와 Spring 개발"))]
+    return {"status": "ok", "sha256": "d" * 64, "pages": pages, "full_text": "\n".join(p["cleaned"] for p in pages),
+            "source_kind": "pdf", "warnings": []}
+
+
+def project(pages):
+    """build_projects output shape for one project group."""
+    return {"key": f"g{pages[0]}", "kind": "project", "title": "", "candidate_title": None, "identity": "",
+            "pages": [{"page": n, "text": f"page {n}", "mixed": False} for n in pages],
+            "text": f"프로젝트 페이지 {pages}", "warnings": []}
+
+
+class HandlerFixture(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase):
+    """Runs handle_posting_analysis with a fake ① analyzer, judge, starter generator and PDF download."""
+
+    def setUp(self):
+        super().setUp()
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from modules.requirement_coverage import CoverageJudge
+        from services import posting_jd_analysis
+        from test_posting_jd_analysis import analysis
+        self.analyzer = SimpleNamespace(analyze=MagicMock(return_value=analysis()), version="jd#1")
+        self.predictor = MagicMock(return_value=judged())
+        self.starters = SimpleNamespace(forward=MagicMock(return_value=STARTER))
+        for target, name, value in ((posting_jd_analysis, "_analyzer", self.analyzer),
+                                    (self.service, "_judge", CoverageJudge(predictor=self.predictor)),
+                                    (self.service, "_starters", self.starters)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.extract = AsyncMock(return_value=("none", None, None))
+        self.dispatcher.extract_submission_document = self.extract
+
+    def with_pdf(self):
+        from unittest.mock import patch
+        self.extract.return_value = ("pdf", pdf_document(), None)
+        patcher = patch.object(self.service, "build_projects", return_value=[project([1]), project([2])])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def handle(self, event=None):
+        await self.dispatcher.handle_posting_analysis(event or self.request(), self.db, object())
+
+    def published(self):
+        call = self.dispatcher.publish_event.await_args
+        return call.args[1], call.kwargs["routing_key"]
+
+
+class HandlerRegression(HandlerFixture):
+    async def test_first_request_stores_commits_then_replies(self):
+        self.with_pdf()
+        checks = []
+
+        async def publish(channel, event, routing_key):
+            checks.append(self.db.in_transaction())
+            with self.factory() as other:
+                stored = other.query(self.models.PostingAnalysis).one()
+                checks.append(stored.completed_result == event.data.model_dump(mode="json"))
+        self.dispatcher.publish_event.side_effect = publish
+        await self.handle()
+        self.assertEqual(checks, [False, True])
+        sent, routing_key = self.published()
+        self.assertEqual(routing_key, "posting.analysis.completed")
+        self.assertEqual(sent.correlation_id, "analysis-1")
+        self.assertNotEqual(sent.event_id, "analysis-1")
+        data = sent.data
+        self.assertEqual(data.requirement_coverage[0].model_dump(), {
+            "requirement_id": "R1", "kind": "REQUIRED", "text": "Java/Spring 서버 개발 3년 이상",
+            "status": "MET", "sources": ["RESUME", "PORTFOLIO"]})
+        self.assertEqual([c.status for c in data.requirement_coverage], ["MET", "NOT_EVIDENCED", "PARTIAL"])
+        self.assertEqual((data.outcome, data.error, data.jd_status, data.job, data.role, data.portfolio_status,
+                          data.portfolio_issue, data.skill_tags),
+                         ("SUCCEEDED", None, "OK", "DEVELOPER", "BACKEND", "pdf", None, ["Python"]))
+        body = sent.model_dump_json()
+        for private in ("evidence_unit_ids", "note", "판정 메모", "주문 API 개발", "서버 개발 경험을 살려", "RDBMS 설계와"):
+            self.assertNotIn(private, body)
+        row = self.row()
+        self.assertEqual((row.applicant_id, row.submission_version, row.request_event_id, row.portfolio_status),
+                         (42, 1, "analysis-1", "pdf"))
+        self.assertEqual(row.coverage["items"][0]["evidence_unit_ids"], ["RS2", "PF2"])
+
+    async def test_insufficient_posting_skips_the_judge_but_keeps_starters(self):
+        from test_posting_jd_analysis import analysis
+        self.analyzer.analyze.return_value = analysis("INSUFFICIENT")
+        await self.handle()
+        self.predictor.assert_not_called()
+        self.starters.forward.assert_called_once()
+        sent, _ = self.published()
+        self.assertEqual((sent.data.outcome, sent.data.jd_status, sent.data.requirement_coverage),
+                         ("SUCCEEDED", "INSUFFICIENT", []))
+        row = self.row()
+        self.assertEqual((row.coverage["items"], row.coverage["judge_version"]), ([], "skipped"))
+        self.assertEqual(len(row.portfolio_projects), 1)
+
+    async def test_redelivery_replays_without_any_model(self):
+        await self.handle()
+        first, _ = self.published()
+        await self.handle(self.request(event_id="analysis-1-again", seconds=5))
+        second, _ = self.published()
+        self.analyzer.analyze.assert_called_once()
+        self.predictor.assert_called_once()
+        self.starters.forward.assert_called_once()
+        self.extract.assert_awaited_once()
+        self.assertEqual(second.data, first.data)
+        self.assertEqual(second.correlation_id, "analysis-1-again")
+        self.assertEqual(self.row().request_event_id, "analysis-1")
+
+    async def test_older_version_is_dropped_without_a_reply(self):
+        await self.handle(self.request(version=2, event_id="v2", seconds=10))
+        self.dispatcher.publish_event.reset_mock()
+        await self.handle(self.request(version=1, event_id="v1"))
+        self.dispatcher.publish_event.assert_not_awaited()
+        self.analyzer.analyze.assert_called_once()
+        self.predictor.assert_called_once()
+        self.assertEqual((self.row().submission_version, self.row().request_event_id), (2, "v2"))
+
+    async def test_same_version_with_other_content_is_a_conflict(self):
+        from services.analysis_errors import SubmissionConflictError
+        await self.handle()
+        self.dispatcher.publish_event.reset_mock()
+        with self.assertRaises(SubmissionConflictError):
+            await self.handle(self.request(event_id="other", certifications=["다른 자격증"]))
+        self.dispatcher.publish_event.assert_not_awaited()
+        self.predictor.assert_called_once()
+
+    async def test_applicant_level_tables_stay_untouched(self):
+        self.with_pdf()
+        await self.handle()
+        self.assertEqual(self.db.query(self.models.PostingAnalysis).count(), 1)
+        for model in (self.models.ApplicantProfile, self.models.PortfolioGroup,
+                      self.models.PortfolioStarterQuestion, self.models.UserSkillKeyword,
+                      self.models.ApplicantAnalysisState):
+            self.assertEqual(self.db.query(model).count(), 0, model.__name__)
+
+    async def test_without_pdf_starters_come_from_the_resume(self):
+        await self.handle()
+        sent, _ = self.published()
+        self.assertEqual((sent.data.portfolio_status, sent.data.portfolio_issue), ("none", None))
+        projects = self.row().portfolio_projects
+        self.assertEqual(len(projects), 1)
+        self.assertEqual(projects[0]["source_kind"], "profile")
+        self.assertIn("주문 API 개발", projects[0]["content"])
+        self.assertEqual(projects[0]["starter"]["question"], STARTER["question"])
+        # One extraction turn: the essay with the awards appended; no portfolio turn without a PDF.
+        forward = self.dispatcher.SkillKeywordExtractionModule.forward
+        forward.assert_called_once()
+        self.assertIn("[수상 이력]\n사내 해커톤 우수상", forward.call_args.kwargs["answer"])
+
+    async def test_unreadable_pdf_reports_the_issue_and_uses_the_resume(self):
+        self.extract.return_value = ("unavailable", None, "encrypted")
+        await self.handle()
+        sent, _ = self.published()
+        self.assertEqual((sent.data.outcome, sent.data.portfolio_status, sent.data.portfolio_issue),
+                         ("SUCCEEDED", "unavailable", "encrypted"))
+        row = self.row()
+        self.assertEqual((row.portfolio_status, row.portfolio_issue), ("unavailable", "encrypted"))
+        self.assertEqual(row.portfolio_projects[0]["source_kind"], "profile")
+
+    async def test_projects_with_required_evidence_come_first(self):
+        self.with_pdf()
+        await self.handle()
+        projects = self.row().portfolio_projects
+        self.assertEqual([p["source_pages"] for p in projects], [[2], [1]])
+        self.assertGreater(projects[0]["relevance"], projects[1]["relevance"])
+        self.assertEqual(self.starters.forward.call_count, 2)
+        # With a PDF, the project texts are a second extraction turn.
+        forward = self.dispatcher.SkillKeywordExtractionModule.forward
+        self.assertEqual(forward.call_count, 2)
+        self.assertEqual(forward.call_args.kwargs["answer"], "프로젝트 페이지 [1]\n\n프로젝트 페이지 [2]")
+
+    async def test_interview_focus_is_stored_in_priority_order(self):
+        self.with_pdf()
+        self.dispatcher.normalize.IT_skills.return_value = (["AWS"], ["AWS"])
+        await self.handle()
+        focus = self.row().interview_focus
+        self.assertEqual([(f["requirement_id"], f["mode"]) for f in focus],
+                         [("R1", "DEEPEN"), ("R2", "DEEPEN"), ("P1", "PROBE"), (None, "DEEPEN")])
+        self.assertEqual((focus[3]["kind"], focus[3]["text"]), ("MENTIONED", "AWS"))
+        self.assertEqual(self.row().skill_tags, ["AWS"])
+
+
+class FailureRegression(HandlerFixture):
+    async def fail(self):
+        event = self.request()
+        with self.assertRaises(Exception) as caught:
+            await self.handle(event)
+        self.db.rollback()
+        self.dispatcher.publish_event.reset_mock()
+        await self.dispatcher.publish_analysis_failure(event.model_dump_json(), caught.exception, object())
+        sent, routing_key = self.published()
+        self.assertEqual(routing_key, "posting.analysis.completed")
+        self.assertEqual((sent.correlation_id, sent.data.outcome, sent.data.submission_version, sent.data.jd_status,
+                          sent.data.requirement_coverage), (event.event_id, "FAILED", 1, None, []))
+        self.assertEqual(str(sent.data.posting_public_id), POSTING_ID)
+        self.assertEqual(self.db.query(self.models.PostingAnalysis).count(), 0)
+        return sent.data.error.stage, sent.data.error.code
+
+    async def test_s3_failure(self):
+        from modules.portfolio import PortfolioDownloadError
+        self.extract.side_effect = PortfolioDownloadError("Synthetic S3 outage")
+        self.assertEqual(await self.fail(), ("PORTFOLIO_DOWNLOAD", "S3_DOWNLOAD_FAILED"))
+
+    async def test_jd_analyzer_failure(self):
+        from modules.jd_analysis import JdAnalysisError
+        self.analyzer.analyze.side_effect = JdAnalysisError("Synthetic provider failure")
+        self.assertEqual(await self.fail(), ("JD_ANALYSIS", "LLM_UNAVAILABLE"))
+
+    async def test_judge_failure(self):
+        self.predictor.side_effect = RuntimeError("Synthetic provider failure")
+        self.assertEqual(await self.fail(), ("ANALYSIS", "LLM_UNAVAILABLE"))
+
+    async def test_starter_failure(self):
+        from modules.portfolio_starters import StarterGenerationError
+        self.starters.forward.side_effect = StarterGenerationError("Synthetic provider failure")
+        self.assertEqual(await self.fail(), ("PORTFOLIO_ANALYSIS", "LLM_UNAVAILABLE"))
+
+    async def test_database_failure(self):
+        from unittest.mock import patch
+        from sqlalchemy.exc import OperationalError
+        with patch.object(self.service, "save_analysis", side_effect=OperationalError("Synthetic", {}, Exception())):
+            self.assertEqual(await self.fail(), ("PROFILE_SAVE", "DB_ERROR"))
+
+    async def test_stage_outside_the_contract_is_analysis(self):
+        error = RuntimeError("synthetic")
+        error.analysis_stage, error.analysis_code = "MATCHING", "SOMETHING_ELSE"
+        await self.dispatcher.publish_analysis_failure(self.request().model_dump_json(), error, object())
+        sent, _ = self.published()
+        self.assertEqual((sent.data.error.stage, sent.data.error.code), ("ANALYSIS", "INTERNAL"))
+
+    async def test_a_retry_after_failure_analyzes_again(self):
+        self.predictor.side_effect = [RuntimeError("Synthetic provider failure"), judged()]
+        with self.assertRaises(Exception):
+            await self.handle()
+        self.db.rollback()
+        self.assertEqual(self.db.query(self.models.PostingAnalysis).count(), 0)
+        await self.handle()
+        sent, _ = self.published()
+        self.assertEqual(sent.data.outcome, "SUCCEEDED")
+        self.assertEqual(self.predictor.call_count, 2)
+        self.analyzer.analyze.assert_called_once()
+        self.assertEqual(self.row().completed_result["outcome"], "SUCCEEDED")
+
+
 # Parent-process classes run in the normal suite; classes that replace models.database run in the child.
 PARENT_CLASSES = (ContractRegression, RoutingRegression, CoverageRules, FocusRules, IsolatedRegression)
-CHILD_CLASSES = (StorageRegression, ServiceRegression)
+CHILD_CLASSES = (StorageRegression, ServiceRegression, HandlerRegression, FailureRegression)
 
 
 def load_tests(loader, tests, pattern):
