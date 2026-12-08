@@ -218,8 +218,143 @@ class StorageRegression(PostingAnalysisFixture):
         self.assertEqual(self.row().completed_result["marker"], "first")
 
 
+class CoverageRules(unittest.TestCase):
+    REQUIREMENTS = [
+        {"requirement_id": "R1", "kind": "REQUIRED", "text": "Java 서버 개발", "skills": ["java"]},
+        {"requirement_id": "P1", "kind": "PREFERRED", "text": "Kafka 운영", "skills": ["kafka"]},
+    ]
+
+    def data(self, **overrides):
+        from models.event_queue import PostingAnalysisRequestedData
+        return PostingAnalysisRequestedData.model_validate(request_body(**overrides)["data"])
+
+    def units(self):
+        return [{"id": uid, "text": f"text {uid}", "page": None} for uid in ("R1", "R2", "E1", "P1", "P2")]
+
+    def validate(self, raw, requirements=None):
+        from modules.requirement_coverage import validate_coverage
+        return validate_coverage(raw, requirements or self.REQUIREMENTS, self.units())
+
+    def test_units_carry_source_prefixes_in_order(self):
+        from modules.portfolio_documents import document_from_text
+        from modules.requirement_coverage import build_units
+        doc = document_from_text("프로젝트 A 진행\n프로젝트 B 진행", "pdf")
+        units, truncated = build_units(self.data(), doc)
+        self.assertFalse(truncated)
+        ids = [u["id"] for u in units]
+        prefixes = [i[0] for i in ids]
+        self.assertEqual(prefixes, sorted(prefixes, key={"R": 0, "E": 1, "P": 2}.get))
+        self.assertEqual(set(prefixes), {"R", "E", "P"})
+        self.assertEqual(ids[0], "R1")
+        by_id = {u["id"]: u for u in units}
+        self.assertEqual(by_id["R1"]["text"], "학력: 가상대학교 컴퓨터공학 학사 졸업")
+        self.assertEqual(by_id["R2"]["text"], "경력: 회사 A · 백엔드 · 정규직 · 2021-03~현재")
+        self.assertEqual(by_id["R3"]["text"], "주문 API 개발")
+        self.assertEqual(by_id["R4"]["text"], "자격증: 정보처리기사")
+        self.assertEqual(by_id["R5"]["text"], "수상: 사내 해커톤 우수상 (회사 A, 2022-11)")
+        self.assertIsNone(by_id["R1"]["page"])
+        self.assertEqual(by_id["P1"]["page"], 1)
+        self.assertEqual(by_id["P2"]["text"], "프로젝트 B 진행")
+
+    def test_award_without_issuer_and_empty_education_parts(self):
+        from modules.requirement_coverage import build_units
+        data = self.data(awards=[{"id": 1, "award_name": "상", "issuer": None, "award_date": "2022-11"}],
+            educations=[{"education_level": "학사", "school_name": "가상대학교", "major": None,
+                         "graduation_status": "졸업"}])
+        units, _ = build_units(data, None)
+        texts = [u["text"] for u in units]
+        self.assertIn("학력: 가상대학교 학사 졸업", texts)
+        self.assertIn("수상: 상 (2022-11)", texts)
+        self.assertFalse(any(u["id"].startswith("P") for u in units))
+
+    def test_long_portfolio_is_cut_from_the_end(self):
+        from modules.portfolio_documents import document_from_text
+        from modules.requirement_coverage import MAX_UNIT_CHARS, build_units
+        full = "\n".join(f"포트폴리오 {i:05d} " + "가" * 30 for i in range(1700))
+        doc = document_from_text(full[:69_000], "pdf")
+        self.assertGreater(len(full), 70_000)
+        units, truncated = build_units(self.data(), doc)
+        self.assertTrue(truncated)
+        self.assertLessEqual(sum(len(u["text"]) for u in units), MAX_UNIT_CHARS)
+        prefixes = {u["id"][0] for u in units}
+        self.assertEqual(prefixes, {"R", "E", "P"})
+        self.assertEqual(sum(1 for u in units if u["id"][0] == "R"), 5)
+        self.assertEqual(sum(1 for u in units if u["id"][0] == "E"), 1)
+
+    def test_unknown_ids_are_dropped_and_unsupported_met_is_demoted(self):
+        raw = [{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["X9"]},
+               {"requirement_id": "R9", "status": "MET", "evidence_unit_ids": ["R1"]}]
+        items = self.validate(raw)
+        self.assertEqual([i["requirement_id"] for i in items], ["R1", "P1"])
+        self.assertEqual(items[0]["status"], "NOT_EVIDENCED")
+        self.assertEqual(items[0]["sources"], [])
+        self.assertEqual(items[1]["status"], "NOT_EVIDENCED")
+        self.assertEqual(items[0]["skills"], ["java"])
+
+    def test_sources_follow_resume_essay_portfolio_order(self):
+        raw = [{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["P2", "R1", "E1", "R2", "R1"],
+                "note": "  근거 있음  "}]
+        item = self.validate(raw)[0]
+        self.assertEqual(item["sources"], ["RESUME", "ESSAY", "PORTFOLIO"])
+        self.assertEqual(item["evidence_unit_ids"], ["P2", "R1", "E1", "R2"])
+        self.assertEqual(item["evidence_quotes"], ["text P2", "text R1", "text E1", "text R2"])
+        self.assertEqual(item["note"], "근거 있음")
+
+    def test_not_evidenced_clears_evidence_and_bad_status_is_not_evidenced(self):
+        raw = [{"requirement_id": "R1", "status": "NOT_EVIDENCED", "evidence_unit_ids": ["R1"], "note": 5},
+               {"requirement_id": "P1", "status": "maybe", "evidence_unit_ids": ["R1"]},
+               {"requirement_id": "P1", "status": "MET", "evidence_unit_ids": ["R1"]}, "junk"]
+        first, second = self.validate(raw)
+        self.assertEqual((first["status"], first["evidence_unit_ids"], first["note"]), ("NOT_EVIDENCED", [], ""))
+        self.assertEqual((second["status"], second["evidence_unit_ids"]), ("NOT_EVIDENCED", []))
+
+    def test_unit_ids_are_stripped_not_case_folded(self):
+        raw = [{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": [" P1 "]},
+               {"requirement_id": "P1", "status": "MET", "evidence_unit_ids": ["p1"]}]
+        first, second = self.validate(raw)
+        self.assertEqual((first["status"], first["evidence_unit_ids"]), ("MET", ["P1"]))
+        self.assertEqual(second["status"], "NOT_EVIDENCED")
+
+    def test_non_list_output_is_a_provider_error(self):
+        from modules.requirement_coverage import CoverageJudgeError
+        with self.assertRaises(CoverageJudgeError):
+            self.validate({"R1": {"status": "MET"}})
+
+    def test_no_units_skips_the_model(self):
+        from unittest.mock import MagicMock
+        from modules.requirement_coverage import CoverageJudge
+        predictor = MagicMock()
+        items = CoverageJudge(predictor=predictor).judge(self.REQUIREMENTS, [])
+        predictor.assert_not_called()
+        self.assertEqual([i["status"] for i in items], ["NOT_EVIDENCED", "NOT_EVIDENCED"])
+        self.assertEqual(CoverageJudge(predictor=predictor).judge([], self.units()), [])
+
+    def test_judge_calls_once_and_wraps_errors(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from modules.requirement_coverage import CoverageJudge, CoverageJudgeError
+        predictor = MagicMock(return_value=SimpleNamespace(coverage=[
+            {"requirement_id": "R1", "status": "PARTIAL", "evidence_unit_ids": ["R2"], "note": "일부"}]))
+        judge = CoverageJudge(predictor=predictor)
+        self.assertEqual(judge.version, "injected")
+        items = judge.judge(self.REQUIREMENTS, self.units())
+        predictor.assert_called_once()
+        self.assertEqual(items[0]["status"], "PARTIAL")
+        self.assertEqual(items[1]["status"], "NOT_EVIDENCED")
+        failing = CoverageJudge(predictor=MagicMock(side_effect=RuntimeError("secret resume text")))
+        with self.assertRaises(CoverageJudgeError) as ctx:
+            failing.judge(self.REQUIREMENTS, self.units())
+        self.assertNotIn("secret", str(ctx.exception))
+
+    def test_reply_keeps_only_contract_fields(self):
+        from modules.requirement_coverage import coverage_reply
+        items = self.validate([{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["R1"]}])
+        reply = coverage_reply(items)
+        self.assertEqual(set(reply[0]), {"requirement_id", "kind", "text", "status", "sources"})
+
+
 # Parent-process classes run in the normal suite; classes that replace models.database run in the child.
-PARENT_CLASSES = (ContractRegression, RoutingRegression, IsolatedRegression)
+PARENT_CLASSES = (ContractRegression, RoutingRegression, CoverageRules, IsolatedRegression)
 CHILD_CLASSES = (StorageRegression,)
 
 

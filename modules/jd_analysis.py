@@ -29,9 +29,9 @@ class JdAnalysisError(RuntimeError):
     """The provider call failed or returned nothing usable. Message carries no posting text."""
 
 
-def segment(description):
-    """Split pasted text into units: lines, with tab-joined cells and long prose split further."""
-    text = _INVISIBLE.sub("", description or "").replace(" ", " ").replace("\r", "\n")
+def split_lines(text):
+    """Split text into lines: tab-joined cells separated, long prose split further into sentences."""
+    text = _INVISIBLE.sub("", text or "").replace(" ", " ").replace("\r", "\n")
     units = []
     for raw in text.replace("\t", "\n").split("\n"):
         line = re.sub(r"\s+", " ", raw).strip()
@@ -39,6 +39,12 @@ def segment(description):
             continue
         parts = [p.strip() for p in _SENTENCE_END.split(line)] if len(line) > LONG_LINE else [line]
         units.extend(p for p in parts if p)
+    return units
+
+
+def segment(description):
+    """Split pasted text into capped, numbered units."""
+    units = split_lines(description)
     total, kept = 0, []
     for unit in units[:MAX_UNITS]:
         total += len(unit)
