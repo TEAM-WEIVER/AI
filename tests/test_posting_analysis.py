@@ -443,9 +443,161 @@ class FocusRules(unittest.TestCase):
         self.assertEqual([(p["id"], p["relevance"]) for p in ranked], [("B", 5), ("A", 3)])
 
 
+class ServiceRegression(PostingAnalysisFixture):
+    def jd_event(self, event):
+        return self.service.jd_request(event)
+
+    def fake_analyzer(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from test_posting_jd_analysis import analysis
+        return SimpleNamespace(analyze=MagicMock(return_value=analysis()), version="jd#1")
+
+    def resolve(self, event):
+        import asyncio
+        return asyncio.run(self.service.resolve_jd(self.db, event))
+
+    def jd_row(self):
+        return self.db.query(self.models.PostingJdAnalysis).populate_existing().one()
+
+    def store_jd(self, event, text=None):
+        from services import posting_jd_analysis
+        from test_posting_jd_analysis import analysis
+        jd_event = self.jd_event(event)
+        posting_jd_analysis.save_result(self.db, jd_event, analysis(), "jd#1")
+        self.db.commit()
+
+    def test_stored_jd_is_reused_without_the_model(self):
+        from unittest.mock import patch
+        from services import posting_jd_analysis
+        self.store_jd(self.request())
+        analyzer = self.fake_analyzer()
+        with patch.object(posting_jd_analysis, "_analyzer", analyzer):
+            result = self.resolve(self.request(event_id="analysis-2", seconds=5))
+        self.assertEqual([r["requirement_id"] for r in result["requirements"]], ["R1", "P1", "R2"])
+        analyzer.analyze.assert_not_called()
+
+    def test_missing_jd_is_analyzed_and_stored_without_a_reply(self):
+        from unittest.mock import patch
+        from services import posting_jd_analysis
+        analyzer = self.fake_analyzer()
+        with patch.object(posting_jd_analysis, "_analyzer", analyzer), \
+                patch.object(self.dispatcher, "publish_event") as publish:
+            result = self.resolve(self.request())
+        analyzer.analyze.assert_called_once()
+        self.assertEqual(result["jd_status"], "OK")
+        self.assertEqual(self.jd_row().request_event_id, "analysis-1")
+        publish.assert_not_called()
+
+    def test_newer_jd_edit_is_left_alone(self):
+        from unittest.mock import patch
+        from services import posting_jd_analysis
+        newer = self.request(seconds=100, event_id="edit", posting={
+            "company_name": "회사 B", "position_name": "백엔드 개발자", "description": "나중에 고친 원문"})
+        self.store_jd(newer)
+        before = self.jd_row().input_sha256
+        analyzer = self.fake_analyzer()
+        with patch.object(posting_jd_analysis, "_analyzer", analyzer):
+            result = self.resolve(self.request())
+        analyzer.analyze.assert_called_once()
+        self.assertEqual(result["jd_status"], "OK")
+        self.assertEqual(self.jd_row().input_sha256, before)
+        self.assertEqual(self.jd_row().request_event_id, "edit")
+
+    def test_jd_owned_by_another_applicant_is_a_conflict(self):
+        from services.analysis_errors import SubmissionConflictError
+        self.store_jd(self.request(applicant_id=7))
+        with self.assertRaises(SubmissionConflictError):
+            self.resolve(self.request())
+
+    def test_profile_document_becomes_one_project_with_a_starter(self):
+        from unittest.mock import MagicMock, patch
+        from modules.portfolio_documents import document_from_text
+        question = {"project_title": "주문 시스템", "question": "주문 API에서 맡은 일은 무엇인가요?",
+                    "purpose": "depth", "evidence": [{"page": 1}],
+                    "selection_reason": {"project_reference": {"kind": "source_name"}}}
+        starters = MagicMock()
+        starters.forward.return_value = question
+        document = document_from_text("주문 API를 개발했습니다.", "profile")
+        with patch.object(self.service, "_starters", starters):
+            projects = self.service.generate_portfolio_projects(document)
+        self.assertEqual(len(projects), 1)
+        project = projects[0]
+        self.assertEqual((project["source_kind"], project["title"], project["source_pages"]),
+                         ("profile", "주문 시스템", [1]))
+        self.assertNotEqual(project["id"], project["starter"]["id"])
+        self.assertEqual(project["relevance"], 0)
+        self.assertEqual(project["starter"]["question"], question["question"])
+
+    def test_project_without_a_question_is_skipped(self):
+        from unittest.mock import MagicMock, patch
+        from modules.portfolio_documents import document_from_text
+        starters = MagicMock()
+        starters.forward.return_value = {}
+        with patch.object(self.service, "_starters", starters):
+            self.assertEqual(self.service.generate_portfolio_projects(
+                document_from_text("주문 API를 개발했습니다.", "profile")), [])
+
+    def test_starter_failure_is_tagged(self):
+        from unittest.mock import MagicMock, patch
+        from modules.portfolio_documents import document_from_text
+        from modules.portfolio_starters import StarterGenerationError
+        starters = MagicMock()
+        starters.forward.side_effect = StarterGenerationError("x")
+        with patch.object(self.service, "_starters", starters):
+            with self.assertRaises(StarterGenerationError) as caught:
+                self.service.generate_portfolio_projects(document_from_text("주문 API를 개발했습니다.", "profile"))
+        self.assertEqual((caught.exception.analysis_stage, caught.exception.analysis_code),
+                         ("PORTFOLIO_ANALYSIS", "LLM_UNAVAILABLE"))
+
+    def test_judge_failure_is_tagged(self):
+        from unittest.mock import MagicMock, patch
+        from modules.requirement_coverage import CoverageJudgeError
+        judge = MagicMock(version="j#1")
+        judge.judge.side_effect = CoverageJudgeError("x")
+        with patch.object(self.service, "_judge", judge):
+            with self.assertRaises(CoverageJudgeError) as caught:
+                self.service.judge_coverage([{"requirement_id": "R1"}], [])
+        self.assertEqual((caught.exception.analysis_stage, caught.exception.analysis_code),
+                         ("ANALYSIS", "LLM_UNAVAILABLE"))
+
+    def test_judge_returns_items_and_version(self):
+        from unittest.mock import MagicMock, patch
+        judge = MagicMock(version="j#1")
+        judge.judge.return_value = [{"requirement_id": "R1"}]
+        with patch.object(self.service, "_judge", judge):
+            self.assertEqual(self.service.judge_coverage([{"requirement_id": "R1"}], []),
+                             ([{"requirement_id": "R1"}], "j#1"))
+
+    def test_record_carries_the_reply_and_the_documents(self):
+        from modules.portfolio_starters import DIRECT_PROMPT_VERSION
+        event = self.request()
+        item = {"requirement_id": "R1", "kind": "REQUIRED", "text": "t", "skills": [], "status": "MET",
+                "evidence_unit_ids": ["RS1"], "evidence_quotes": ["q"], "sources": ["RESUME"], "note": ""}
+        jd = {"jd_status": "OK", "job": "DEVELOPER", "role": "BACKEND"}
+        record = self.service.analysis_record(
+            event, jd=jd, units_truncated=False, coverage=[item], judge_version="j#1", focus=[], projects=[],
+            skill_tags=["java"], portfolio_status="none", portfolio_issue=None, profile_text="소개")
+        self.assertEqual(set(record), set(self.service.RECORD_KEYS))
+        result = record["completed_result"]
+        self.assertEqual((result["outcome"], result["job"], result["role"], result["jd_status"]),
+                         ("SUCCEEDED", "DEVELOPER", "BACKEND", "OK"))
+        self.assertEqual(result["requirement_coverage"],
+                         [{"requirement_id": "R1", "kind": "REQUIRED", "text": "t", "status": "MET",
+                           "sources": ["RESUME"]}])
+        self.assertEqual(record["coverage"], {"items": [item], "truncated": False, "judge_version": "j#1"})
+        self.assertEqual(record["analyzer_version"], f"j#1+{DIRECT_PROMPT_VERSION}"[:120])
+        self.assertEqual(record["documents"]["essay"], [{"question": "지원 동기",
+                                                          "answer": "서버 개발 경험을 살려 기여하고 싶습니다."}])
+        self.assertIsNone(record["documents"]["portfolio_file"])
+        self.assertEqual(record["documents"]["profile_text"], "소개")
+        from models.event_queue import PostingAnalysisCompletedData
+        PostingAnalysisCompletedData.model_validate(result)
+
+
 # Parent-process classes run in the normal suite; classes that replace models.database run in the child.
 PARENT_CLASSES = (ContractRegression, RoutingRegression, CoverageRules, FocusRules, IsolatedRegression)
-CHILD_CLASSES = (StorageRegression,)
+CHILD_CLASSES = (StorageRegression, ServiceRegression)
 
 
 def load_tests(loader, tests, pattern):
