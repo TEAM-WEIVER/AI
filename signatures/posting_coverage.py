@@ -1,14 +1,14 @@
-from typing import Literal
-
 import dspy
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CoverageEntry(BaseModel):
     requirement_id: str
-    status: Literal["MET", "PARTIAL", "NOT_EVIDENCED"]
-    evidence_unit_ids: list[str]
-    note: str
+    # Lenient on purpose: one odd entry must not fail the whole parse. validate_coverage demotes
+    # an unknown status or bad ids per item.
+    status: str = Field(description="MET|PARTIAL|NOT_EVIDENCED")
+    evidence_unit_ids: list[str] | None = Field(default_factory=list)
+    note: str = ""
 
 
 class JudgeRequirementCoverage(dspy.Signature):

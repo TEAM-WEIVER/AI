@@ -367,6 +367,22 @@ class CoverageRules(unittest.TestCase):
         self.assertEqual(items[1]["status"], "NOT_EVIDENCED")
         self.assertEqual(items[1]["sources"], [])
 
+    def test_entry_parse_is_lenient_per_item(self):
+        # A lowercase status, a missing note or null ids must parse, then be handled per item.
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from modules.requirement_coverage import CoverageJudge
+        from signatures.posting_coverage import CoverageEntry
+        odd = CoverageEntry.model_validate({"requirement_id": "R1", "status": "met", "evidence_unit_ids": None})
+        good = CoverageEntry.model_validate(
+            {"requirement_id": "P1", "status": "MET", "evidence_unit_ids": ["ES1"], "note": "확인"})
+        predictor = MagicMock(return_value=SimpleNamespace(coverage=[odd, good]))
+        items = CoverageJudge(predictor=predictor).judge(self.REQUIREMENTS, self.units())
+        self.assertEqual(items[0]["status"], "NOT_EVIDENCED")
+        self.assertEqual(items[0]["evidence_unit_ids"], [])
+        self.assertEqual(items[1]["status"], "MET")
+        self.assertEqual(items[1]["sources"], ["ESSAY"])
+
     def test_reply_keeps_only_contract_fields(self):
         from modules.requirement_coverage import coverage_reply
         items = self.validate([{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["RS1"]}])
