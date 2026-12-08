@@ -351,6 +351,22 @@ class CoverageRules(unittest.TestCase):
             failing.judge(self.REQUIREMENTS, self.units())
         self.assertNotIn("secret", str(ctx.exception))
 
+    def test_judge_accepts_typed_entries(self):
+        # The provider returns CoverageEntry objects, not dicts (a dict field made the model emit {}).
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from modules.requirement_coverage import CoverageJudge
+        from signatures.posting_coverage import CoverageEntry
+        predictor = MagicMock(return_value=SimpleNamespace(coverage=[
+            CoverageEntry(requirement_id="R1", status="MET", evidence_unit_ids=["PF1", "RS2"], note="확인"),
+            CoverageEntry(requirement_id="P1", status="MET", evidence_unit_ids=["ZZ9"], note="없는 id")]))
+        items = CoverageJudge(predictor=predictor).judge(self.REQUIREMENTS, self.units())
+        self.assertEqual(items[0]["status"], "MET")
+        self.assertEqual(items[0]["sources"], ["RESUME", "PORTFOLIO"])
+        self.assertEqual(items[0]["evidence_unit_ids"], ["PF1", "RS2"])
+        self.assertEqual(items[1]["status"], "NOT_EVIDENCED")
+        self.assertEqual(items[1]["sources"], [])
+
     def test_reply_keeps_only_contract_fields(self):
         from modules.requirement_coverage import coverage_reply
         items = self.validate([{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["RS1"]}])

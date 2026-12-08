@@ -1,6 +1,14 @@
-from typing import Any
+from typing import Literal
 
 import dspy
+from pydantic import BaseModel
+
+
+class CoverageEntry(BaseModel):
+    requirement_id: str
+    status: Literal["MET", "PARTIAL", "NOT_EVIDENCED"]
+    evidence_unit_ids: list[str]
+    note: str
 
 
 class JudgeRequirementCoverage(dspy.Signature):
@@ -22,5 +30,5 @@ class JudgeRequirementCoverage(dspy.Signature):
 
     requirements: str = dspy.InputField(desc="JSON. 판정할 요건 목록 [{requirement_id, kind, text, skills}]")
     units: str = dspy.InputField(desc="JSON. 지원자 서류 줄 목록 [{id, text}]")
-    coverage: list[dict[str, Any]] = dspy.OutputField(
+    coverage: list[CoverageEntry] = dspy.OutputField(
         desc="요건마다 {requirement_id, status: MET|PARTIAL|NOT_EVIDENCED, evidence_unit_ids: list[str], note: str}. 제공된 id만 사용한다.")

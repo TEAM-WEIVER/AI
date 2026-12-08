@@ -125,4 +125,6 @@ class CoverageJudge:
             requirements=json.dumps([{k: r.get(k) for k in ("requirement_id", "kind", "text", "skills")}
                                      for r in requirements], ensure_ascii=False),
             units=json.dumps([{"id": u["id"], "text": u["text"]} for u in units], ensure_ascii=False))
-        return validate_coverage(getattr(result, "coverage", None), requirements, units)
+        raw = getattr(result, "coverage", None)
+        raw = [e.model_dump() if hasattr(e, "model_dump") else e for e in raw] if isinstance(raw, list) else raw
+        return validate_coverage(raw, requirements, units)
