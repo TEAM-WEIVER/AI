@@ -1,4 +1,5 @@
 """POSTING_ANALYSIS_* contract and routing (WEI-16 ②)."""
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -120,16 +121,106 @@ class IsolatedRegression(unittest.TestCase):
         print(result.stderr, end="")
 
 
-class ChildHarness(unittest.TestCase):
-    """Keeps the child suite non-empty until the DB classes land (an empty suite exits 5)."""
+class PostingAnalysisFixture(unittest.TestCase):
+    _initialized = None
 
-    def test_child_env_is_set(self):
-        self.assertEqual(os.getenv(CHILD_ENV), "1")
+    @classmethod
+    def setUpClass(cls):
+        from test_applicant_analysis import initialize_models
+        if PostingAnalysisFixture._initialized is None:
+            PostingAnalysisFixture._initialized = initialize_models()
+        cls.base, cls.models = PostingAnalysisFixture._initialized
+
+    def setUp(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+        from test_applicant_analysis import load_dispatcher
+        from services import posting_analysis
+        self.service = posting_analysis
+        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.base.metadata.create_all(self.engine)
+        self.factory = sessionmaker(bind=self.engine, expire_on_commit=False)
+        self.db = self.factory()
+        self.addCleanup(self.engine.dispose)
+        self.addCleanup(self.db.close)
+        self.when = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        self.dispatcher = load_dispatcher()
+
+    def request(self, version=1, seconds=0, event_id="analysis-1", **data):
+        from models.event_queue import EventParser
+        body = request_body(submission_version=version, **data)
+        body["event_id"] = event_id
+        body["occurred_at"] = (self.when + timedelta(seconds=seconds)).isoformat()
+        return EventParser.validate_json(json.dumps(body))
+
+    def record(self, **overrides):
+        record = {
+            "jd_input_sha256": "j" * 64, "jd_status": "OK", "portfolio_status": "none", "portfolio_issue": None,
+            "documents": {}, "coverage": [], "interview_focus": [], "portfolio_projects": [], "skill_tags": [],
+            "completed_result": {"outcome": "SUCCEEDED", "marker": "first"}, "analyzer_version": "test#1",
+        }
+        record.update(overrides)
+        return record
+
+    def row(self):
+        return self.db.query(self.models.PostingAnalysis).populate_existing().one()
+
+
+class StorageRegression(PostingAnalysisFixture):
+    def test_nothing_stored_means_analyze(self):
+        self.assertEqual(self.service.find_stored(self.db, self.request()), self.service.StoredAnalysis())
+
+    def test_same_version_same_content_replays(self):
+        self.service.save_analysis(self.db, self.request(), self.record())
+        found = self.service.find_stored(self.db, self.request(event_id="analysis-again", seconds=9))
+        self.assertEqual(found.completed_result, self.record()["completed_result"])
+        self.assertFalse(found.obsolete)
+        self.assertEqual(self.row().request_event_id, "analysis-1")
+
+    def test_lower_version_is_obsolete(self):
+        self.service.save_analysis(self.db, self.request(version=2), self.record())
+        old = self.request(version=1, event_id="late")
+        self.assertTrue(self.service.find_stored(self.db, old).obsolete)
+        self.assertIsNone(self.service.save_analysis(self.db, old, self.record(completed_result={"x": 1})))
+        self.assertEqual((self.row().submission_version, self.row().completed_result["marker"]), (2, "first"))
+
+    def test_same_version_other_content_is_a_conflict(self):
+        from services.analysis_errors import SubmissionConflictError
+        self.service.save_analysis(self.db, self.request(), self.record())
+        changed = self.request(certifications=["다른 자격증"])
+        with self.assertRaises(SubmissionConflictError):
+            self.service.find_stored(self.db, changed)
+        with self.assertRaises(SubmissionConflictError):
+            self.service.save_analysis(self.db, changed, self.record())
+
+    def test_other_applicant_is_a_conflict(self):
+        from services.analysis_errors import SubmissionConflictError
+        self.service.save_analysis(self.db, self.request(), self.record())
+        with self.assertRaises(SubmissionConflictError):
+            self.service.find_stored(self.db, self.request(applicant_id=7))
+
+    def test_higher_version_replaces(self):
+        self.service.save_analysis(self.db, self.request(), self.record())
+        self.assertIsNone(self.service.find_stored(self.db, self.request(version=2)).completed_result)
+        result = self.service.save_analysis(self.db, self.request(version=2, event_id="v2", seconds=5),
+                                            self.record(completed_result={"marker": "second"}))
+        self.assertEqual(result, {"marker": "second"})
+        row = self.row()
+        self.assertEqual((row.submission_version, row.request_event_id, row.completed_result),
+                         (2, "v2", {"marker": "second"}))
+
+    def test_concurrent_save_keeps_the_first(self):
+        self.service.save_analysis(self.db, self.request(), self.record())
+        again = self.service.save_analysis(self.db, self.request(event_id="b"),
+                                           self.record(completed_result={"marker": "second"}))
+        self.assertEqual(again, {"outcome": "SUCCEEDED", "marker": "first"})
+        self.assertEqual(self.row().completed_result["marker"], "first")
 
 
 # Parent-process classes run in the normal suite; classes that replace models.database run in the child.
 PARENT_CLASSES = (ContractRegression, RoutingRegression, IsolatedRegression)
-CHILD_CLASSES = (ChildHarness,)
+CHILD_CLASSES = (StorageRegression,)
 
 
 def load_tests(loader, tests, pattern):
