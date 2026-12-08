@@ -1,6 +1,6 @@
 """Judge which posting requirements the applicant's documents evidence (WEI-16 contract ②).
 
-Documents become numbered units (R resume, E essay, P portfolio). The model only points at unit
+Documents become numbered units (RS resume, ES essay, PF portfolio). The model only points at unit
 ids; code drops unknown ids, derives `sources` from the ids and demotes unsupported verdicts.
 """
 import json
@@ -8,7 +8,7 @@ import json
 from modules.jd_analysis import split_lines
 
 MAX_UNIT_CHARS = 60_000
-SOURCE_BY_PREFIX = {"R": "RESUME", "E": "ESSAY", "P": "PORTFOLIO"}
+SOURCE_BY_PREFIX = {"RS": "RESUME", "ES": "ESSAY", "PF": "PORTFOLIO"}
 STATUSES = ("MET", "PARTIAL", "NOT_EVIDENCED")
 NOTE_LIMIT = 200
 
@@ -18,27 +18,27 @@ class CoverageJudgeError(RuntimeError):
 
 
 def build_units(data, portfolio_document):
-    """Numbered document lines in R -> E -> P order; the first line past the cap ends the list."""
-    entries = {"R": [], "E": [], "P": []}
+    """Numbered document lines in RS -> ES -> PF order; the first line past the cap ends the list."""
+    entries = {"RS": [], "ES": [], "PF": []}
     for edu in data.educations:
         parts = [edu.school_name, edu.major, edu.education_level, edu.graduation_status]
-        entries["R"].append(("학력: " + " ".join(p for p in parts if p), None))
+        entries["RS"].append(("학력: " + " ".join(p for p in parts if p), None))
     for exp in data.experiences:
-        entries["R"].append((f"경력: {exp.experience_name} · {exp.position_title} · {exp.employment_type}"
+        entries["RS"].append((f"경력: {exp.experience_name} · {exp.position_title} · {exp.employment_type}"
                              f" · {exp.start_date}~{exp.end_date or '현재'}", None))
-        entries["R"].extend((line, None) for line in split_lines(exp.responsibilities))
+        entries["RS"].extend((line, None) for line in split_lines(exp.responsibilities))
     for name in data.certifications:
-        entries["R"].append((f"자격증: {name}", None))
+        entries["RS"].append((f"자격증: {name}", None))
     for award in data.awards:
         who = f"{award.issuer}, {award.award_date}" if award.issuer else award.award_date
-        entries["R"].append((f"수상: {award.award_name} ({who})", None))
+        entries["RS"].append((f"수상: {award.award_name} ({who})", None))
     for item in data.essay:
-        entries["E"].extend((line, None) for line in split_lines(item.answer))
+        entries["ES"].extend((line, None) for line in split_lines(item.answer))
     for page in (portfolio_document or {}).get("pages", []):
-        entries["P"].extend((line, page["page"]) for line in split_lines(page.get("cleaned")))
+        entries["PF"].extend((line, page["page"]) for line in split_lines(page.get("cleaned")))
 
     units, total, truncated = [], 0, False
-    for prefix in ("R", "E", "P"):
+    for prefix in ("RS", "ES", "PF"):
         for number, (text, page) in enumerate(entries[prefix], 1):
             if total + len(text) > MAX_UNIT_CHARS:
                 return units, True
@@ -48,7 +48,7 @@ def build_units(data, portfolio_document):
 
 
 def _item(requirement, status, ids, texts, note):
-    sources = {SOURCE_BY_PREFIX[i[0]] for i in ids if i[:1] in SOURCE_BY_PREFIX}
+    sources = {SOURCE_BY_PREFIX[i[:2]] for i in ids if i[:2] in SOURCE_BY_PREFIX}
     return {"requirement_id": requirement["requirement_id"], "kind": requirement["kind"],
             "text": requirement["text"], "skills": requirement.get("skills", []), "status": status,
             "evidence_unit_ids": ids, "evidence_quotes": [texts[i] for i in ids],
