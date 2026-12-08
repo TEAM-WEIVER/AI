@@ -358,8 +358,93 @@ class CoverageRules(unittest.TestCase):
         self.assertEqual(set(reply[0]), {"requirement_id", "kind", "text", "status", "sources"})
 
 
+class FocusRules(unittest.TestCase):
+    @staticmethod
+    def item(rid, kind, status, skills=(), evidence=(), quotes=()):
+        return {"requirement_id": rid, "kind": kind, "text": f"{rid} text", "skills": list(skills),
+                "status": status, "evidence_unit_ids": list(evidence), "evidence_quotes": list(quotes),
+                "sources": [], "note": ""}
+
+    @staticmethod
+    def tech(*pairs):
+        return [{"skill": skill, "level": level} for skill, level in pairs]
+
+    def test_required_with_evidence_comes_first_then_unproven_required_then_preferred(self):
+        from modules.posting_focus import interview_focus
+        coverage = [
+            self.item("R1", "REQUIRED", "NOT_EVIDENCED"),
+            self.item("P1", "PREFERRED", "MET", evidence=["RS1"], quotes=["q"]),
+            self.item("R2", "REQUIRED", "PARTIAL", evidence=["RS2"], quotes=["q2"]),
+        ]
+        focus = interview_focus(coverage, [], [])
+        self.assertEqual([f["requirement_id"] for f in focus], ["R2", "R1", "P1"])
+        self.assertEqual([f["mode"] for f in focus], ["DEEPEN", "PROBE", "DEEPEN"])
+        self.assertEqual(set(focus[0]), {"requirement_id", "kind", "text", "status", "mode", "skills", "evidence_quotes"})
+        self.assertEqual(focus[0]["evidence_quotes"], ["q2"])
+
+    def test_posting_without_required_puts_preferred_then_mentioned_first(self):
+        from modules.posting_focus import interview_focus
+        coverage = [
+            self.item("P1", "PREFERRED", "NOT_EVIDENCED"),
+            self.item("P2", "PREFERRED", "MET", evidence=["RS1"], quotes=["q"]),
+        ]
+        focus = interview_focus(coverage, self.tech(("Docker", "MENTIONED")), ["docker"])
+        self.assertEqual([f["requirement_id"] for f in focus], ["P2", "P1", None])
+        self.assertEqual(focus[2], {"requirement_id": None, "kind": "MENTIONED", "text": "Docker", "status": None,
+                                    "mode": "DEEPEN", "skills": ["Docker"], "evidence_quotes": []})
+
+    def test_mentioned_skill_needs_document_evidence_and_is_not_duplicated(self):
+        from modules.posting_focus import interview_focus
+        coverage = [self.item("R1", "REQUIRED", "MET", skills=["Spring"], evidence=["RS1"], quotes=["q"])]
+        tech = self.tech(("AWS", "MENTIONED"), ("Spring", "MENTIONED"), ("Docker", "MENTIONED"))
+        focus = interview_focus(coverage, tech, ["aws", "spring"])
+        mentioned = [f for f in focus if f["kind"] == "MENTIONED"]
+        self.assertEqual([f["text"] for f in mentioned], ["AWS"])
+
+    def test_focus_does_not_mutate_input_and_copies_skills(self):
+        from modules.posting_focus import interview_focus
+        coverage = [self.item("R1", "REQUIRED", "MET", skills=["Java"], evidence=["RS1"], quotes=["q"])]
+        focus = interview_focus(coverage, [], [])
+        focus[0]["skills"].append("x")
+        self.assertEqual(coverage[0]["skills"], ["Java"])
+
+    @staticmethod
+    def project(pid, pages, content=""):
+        return {"id": pid, "kind": "PROJECT", "title": pid, "content": content, "source_pages": pages,
+                "source_kind": "PORTFOLIO", "relevance": 0, "starter": {}}
+
+    UNITS = [{"id": "PF1", "text": "a", "page": 1}, {"id": "PF2", "text": "b", "page": 2},
+             {"id": "RS1", "text": "c", "page": None}]
+
+    def test_project_with_required_evidence_ranks_first(self):
+        from modules.posting_focus import rank_projects
+        projects = [self.project("A", [1]), self.project("B", [2])]
+        coverage = [self.item("R1", "REQUIRED", "MET", evidence=["PF2", "RS1"], quotes=["q"])]
+        ranked = rank_projects(projects, coverage, [], self.UNITS)
+        self.assertEqual([(p["id"], p["relevance"]) for p in ranked], [("B", 3), ("A", 0)])
+        self.assertEqual(projects[0]["relevance"], 0)
+        self.assertIsNot(ranked[0], projects[1])
+
+    def test_ties_keep_the_original_order(self):
+        from modules.posting_focus import rank_projects
+        projects = [self.project("A", [1]), self.project("B", [2]), self.project("C", [3])]
+        ranked = rank_projects(projects, [], [], self.UNITS)
+        self.assertEqual([p["id"] for p in ranked], ["A", "B", "C"])
+
+    def test_mentioned_skill_in_content_and_weights_add_up(self):
+        from modules.posting_focus import rank_projects
+        projects = [self.project("A", [1], "Built with DOCKER"), self.project("B", [2])]
+        coverage = [
+            self.item("R1", "REQUIRED", "PARTIAL", evidence=["PF2"], quotes=["q"]),
+            self.item("P1", "PREFERRED", "MET", evidence=["PF2", "PF1"], quotes=["q"]),
+            self.item("R2", "REQUIRED", "NOT_EVIDENCED"),
+        ]
+        ranked = rank_projects(projects, coverage, self.tech(("Docker", "MENTIONED")), self.UNITS)
+        self.assertEqual([(p["id"], p["relevance"]) for p in ranked], [("B", 5), ("A", 3)])
+
+
 # Parent-process classes run in the normal suite; classes that replace models.database run in the child.
-PARENT_CLASSES = (ContractRegression, RoutingRegression, CoverageRules, IsolatedRegression)
+PARENT_CLASSES = (ContractRegression, RoutingRegression, CoverageRules, FocusRules, IsolatedRegression)
 CHILD_CLASSES = (StorageRegression,)
 
 
