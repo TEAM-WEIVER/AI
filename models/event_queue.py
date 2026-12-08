@@ -28,6 +28,8 @@ class EventType(str, Enum):
     INTERVIEW_TRANSCRIPT_SAVED = "INTERVIEW_TRANSCRIPT_SAVED"
     INTERVIEW_REPORT_COMPLETED = "INTERVIEW_REPORT_COMPLETED"
     POSTING_JD_ANALYSIS_COMPLETED = "POSTING_JD_ANALYSIS_COMPLETED"
+    POSTING_ANALYSIS_REQUESTED = "POSTING_ANALYSIS_REQUESTED"
+    POSTING_ANALYSIS_COMPLETED = "POSTING_ANALYSIS_COMPLETED"
 
 class EventEnvelope(BaseModel, Generic[DataT]):
     event_id: str = Field(..., description="메시지 고유 ID (UUIDv4 또는 ULID)")
@@ -107,6 +109,8 @@ class ApplicantAnalysisRequestedData(ApplicantProfileChangedData):
 class ApplicantAnalysisRequestedEvent(EventEnvelope[ApplicantAnalysisRequestedData]):
     event_type: Literal[EventType.APPLICANT_ANALYSIS_REQUESTED]
 
+PortfolioIssue = Literal["encrypted", "too_many_pages", "text_too_long", "no_text", "unreadable"]
+
 class ApplicantAnalysisError(BaseModel):
     stage: Literal["PROFILE_SAVE", "EMBEDDING", "PORTFOLIO_DOWNLOAD", "PORTFOLIO_ANALYSIS", "ANALYSIS"]
     code: Literal["S3_DOWNLOAD_FAILED", "LLM_UNAVAILABLE", "DB_ERROR", "INTERNAL"]
@@ -122,7 +126,7 @@ class ApplicantAnalysisCompletedData(BaseModel):
     role: Optional[str] = None
     portfolio_status: Optional[Literal["pdf", "none", "unavailable"]] = None
     # Only with portfolio_status="unavailable": why the file could not be read.
-    portfolio_issue: Optional[Literal["encrypted", "too_many_pages", "text_too_long", "no_text", "unreadable"]] = None
+    portfolio_issue: Optional[PortfolioIssue] = None
     error: Optional[ApplicantAnalysisError] = None
 
 class ApplicantAnalysisCompletedEvent(EventEnvelope[ApplicantAnalysisCompletedData]):
@@ -308,6 +312,71 @@ class PostingJdAnalysisCompletedEvent(EventEnvelope[PostingJdAnalysisCompletedDa
 
 # endregion
 
+# region 공고 분석 (WEI-16 ②: JD x 공고별 서류 교차)
+
+# Request Data (Spring -> AI)
+class PostingContent(BaseModel):
+    # ①과 같은 공고 원문. 여분 필드(url 등)는 무시한다.
+    company_name: str
+    position_name: str
+    description: str
+
+class PostingEssayItem(BaseModel):
+    # 공고별 자기소개서에는 id가 없다. 순서로 구분한다.
+    question: str
+    answer: str
+
+class PostingAnalysisRequestedData(BaseModel):
+    applicant_id: int
+    applicant_name: str
+    posting_public_id: UUID
+    submission_version: int = Field(ge=1, description="공고별 단조 증가하는 제출 버전. 재전달 시 동일 값 유지")
+    posting: PostingContent
+    educations: list[Education]
+    experiences: list[Experience]
+    certifications: list[str]
+    awards: list[Award] = Field(default_factory=list)
+    essay: list[PostingEssayItem]
+    portfolio: Optional[ProfilePortfolioData] = None
+
+class PostingAnalysisRequestedEvent(EventEnvelope[PostingAnalysisRequestedData]):
+    event_type: Literal[EventType.POSTING_ANALYSIS_REQUESTED]
+
+# Response Data (AI -> Spring)
+class PostingAnalysisError(BaseModel):
+    stage: Literal["PROFILE_SAVE", "EMBEDDING", "PORTFOLIO_DOWNLOAD", "PORTFOLIO_ANALYSIS", "JD_ANALYSIS", "ANALYSIS"]
+    code: Literal["S3_DOWNLOAD_FAILED", "LLM_UNAVAILABLE", "DB_ERROR", "INTERNAL"]
+
+class RequirementCoverage(BaseModel):
+    requirement_id: str
+    kind: Literal["REQUIRED", "PREFERRED"]
+    text: str
+    # NOT_EVIDENCED는 "역량 없음"이 아니라 "서류에서 근거를 찾지 못함"이다.
+    status: Literal["MET", "PARTIAL", "NOT_EVIDENCED"]
+    sources: List[Literal["RESUME", "ESSAY", "PORTFOLIO"]] = Field(default_factory=list)
+
+class PostingAnalysisCompletedData(BaseModel):
+    applicant_id: int
+    posting_public_id: UUID
+    submission_version: int = Field(ge=1)
+    outcome: Literal["SUCCEEDED", "FAILED"]
+    # A FAILED result carries only `error`; the analysis fields are null or empty.
+    error: Optional[PostingAnalysisError] = None
+    jd_status: Optional[Literal["OK", "INSUFFICIENT"]] = None
+    job: Optional[str] = None
+    role: Optional[str] = None
+    skill_tags: Optional[List[str]] = None
+    portfolio_status: Optional[Literal["pdf", "none", "unavailable"]] = None
+    # Only with portfolio_status="unavailable": why the file could not be read.
+    portfolio_issue: Optional[PortfolioIssue] = None
+    # Filled only when jd_status is OK.
+    requirement_coverage: List[RequirementCoverage] = Field(default_factory=list)
+
+class PostingAnalysisCompletedEvent(EventEnvelope[PostingAnalysisCompletedData]):
+    event_type: Literal[EventType.POSTING_ANALYSIS_COMPLETED]
+
+# endregion
+
 # region 매칭 요청 및 결과
 
 class MatchingRequestedData(BaseModel):
@@ -348,6 +417,7 @@ RequestEventUnion = Annotated[
         InterviewTranscriptSaveRequestedEvent,
         InterviewReportRequestedEvent,
         PostingJdAnalysisRequestedEvent,
+        PostingAnalysisRequestedEvent,
         ApplicantProfileSyncCompletedEvent,
         JDAnalysisCompletedEvent,
         ApplicantAnalysisCompletedEvent,
@@ -356,6 +426,7 @@ RequestEventUnion = Annotated[
         InterviewTranscriptSavedEvent,
         InterviewReportCompletedEvent,
         PostingJdAnalysisCompletedEvent,
+        PostingAnalysisCompletedEvent,
     ],
     Field(discriminator='event_type') # event_type 필드를 기준으로 모델을 자동 선택
 ]
