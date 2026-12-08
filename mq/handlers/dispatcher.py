@@ -42,6 +42,9 @@ from models.event_queue import (
     MatchingCompletedData,
     MatchingCompletedEvent,
     MatchingRequestedEvent,
+    PostingJdAnalysisCompletedData,
+    PostingJdAnalysisCompletedEvent,
+    PostingJdAnalysisRequestedEvent,
 )
 from models.schemas import Essay, InterviewData, Turn
 from modules.embedding import Embedding
@@ -60,6 +63,7 @@ from services.worker import calculate_culture_axis, calculate_culture_embedding,
 from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
 from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint
 from services.analysis_errors import analysis_stage, failure_reason
+from services import posting_jd_analysis
 from services.interview_evidence import assert_question_redelivery, prepare_live_evidence, generated_context
 
 
@@ -82,6 +86,8 @@ async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.Abs
                 await handle_jd_analysis(event, db, channel)
             case EventType.APPLICANT_ANALYSIS_REQUESTED:
                 await handle_applicant_analysis(event, db, channel)
+            case EventType.POSTING_JD_ANALYSIS_REQUESTED:
+                await handle_posting_jd_analysis(event, db, channel)
             case EventType.MATCHING_REQUESTED:
                 await handle_matching(event, db, channel)
             case EventType.INTERVIEW_QUESTION_REQUESTED:
@@ -221,11 +227,55 @@ async def handle_applicant_analysis(
     await _publish_applicant_analysis(request_event, result, channel)
 
 
+async def handle_posting_jd_analysis(
+    request_event: PostingJdAnalysisRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    with analysis_stage("JD_ANALYSIS"):
+        found = await run_db_task(posting_jd_analysis.find_result, db, request_event)
+        if found.obsolete:
+            await run_db_task(db.rollback)
+            logger.info("Dropped an older posting edit. context=%s", _event_log_context(request_event))
+            return
+        result = found.completed_result
+        # Commit a replay's ordering point; otherwise end the lookup before the slow model call.
+        await run_db_task(db.commit if result is not None else db.rollback)
+        if result is None:
+            analysis, version = await asyncio.to_thread(posting_jd_analysis.analyze_posting, request_event.data)
+            result = await run_db_task(posting_jd_analysis.save_result, db, request_event, analysis, version)
+            if result is None:
+                await run_db_task(db.rollback)
+                logger.info("Dropped an older posting edit. context=%s", _event_log_context(request_event))
+                return
+            await run_db_task(db.commit)
+    await _publish_posting_jd_analysis(request_event, PostingJdAnalysisCompletedData.model_validate(result), channel)
+
+
+async def _publish_posting_jd_analysis(request_event, result, channel):
+    response_event = PostingJdAnalysisCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.POSTING_JD_ANALYSIS_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=result,
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(EventType.POSTING_JD_ANALYSIS_COMPLETED))
+
+
 async def publish_analysis_failure(raw_body, error, channel):
-    """Tell Spring an applicant analysis failed for good. Other events and unreadable bodies get no result."""
+    """Tell Spring an applicant or posting analysis failed for good. Other events and unreadable bodies get no result."""
     try:
         request_event = EventParser.validate_json(raw_body)
     except Exception:
+        return
+    if request_event.event_type == EventType.POSTING_JD_ANALYSIS_REQUESTED:
+        _, code = failure_reason(error)
+        result = PostingJdAnalysisCompletedData(
+            applicant_id=request_event.data.applicant_id, posting_public_id=request_event.data.posting_public_id,
+            outcome="FAILED", error={"stage": "JD_ANALYSIS",
+                                     "code": code if code in ("LLM_UNAVAILABLE", "DB_ERROR") else "INTERNAL"})
+        await _publish_posting_jd_analysis(request_event, result, channel)
         return
     if request_event.event_type != EventType.APPLICANT_ANALYSIS_REQUESTED:
         return
@@ -587,6 +637,7 @@ def _event_log_context(event) -> dict[str, object]:
     for field_name in (
         "applicant_id",
         "submission_version",
+        "posting_public_id",
         "jd_id",
         "company_id",
         "interview_session_id",

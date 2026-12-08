@@ -193,10 +193,16 @@ def ground(raw, units):
 class JdAnalyzer:
     def __init__(self, predictor=None):
         self.injected = predictor is not None
+        # Stored with each result so a model or prompt change can be told apart later.
+        self.version = "injected"
         if predictor is None:
+            import hashlib
             import dspy
+            from modules.llm import REASONING_MODEL_NAME
             from signatures.jd_analysis import StructureJobPosting
             predictor = dspy.Predict(StructureJobPosting)
+            prompt = hashlib.sha256((StructureJobPosting.__doc__ or "").encode("utf-8")).hexdigest()[:12]
+            self.version = f"{REASONING_MODEL_NAME}#{prompt}"
         self.predict = predictor
 
     def _call(self, **inputs):
@@ -210,7 +216,7 @@ class JdAnalyzer:
         except Exception:
             raise JdAnalysisError("JD analysis provider call failed.") from None
 
-    def analyze(self, company_name, position_name, description, url=None):
+    def analyze(self, company_name, position_name, description):
         """Blocking call. Run it off the event loop (asyncio.to_thread) in async code."""
         units = segment(description)
         if sum(len(u["text"]) for u in units) < 40:

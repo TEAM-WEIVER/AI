@@ -1,4 +1,5 @@
 from enum import Enum
+from uuid import UUID
 from typing import Generic, TypeVar, Optional, Annotated, Union, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, AwareDatetime, UUID4, TypeAdapter
 from models.extract import ExtractionCultureResult
@@ -16,6 +17,7 @@ class EventType(str, Enum):
     INTERVIEW_QUESTION_REQUESTED = "INTERVIEW_QUESTION_REQUESTED"
     INTERVIEW_TRANSCRIPT_SAVE_REQUESTED = "INTERVIEW_TRANSCRIPT_SAVE_REQUESTED"
     INTERVIEW_REPORT_REQUESTED = "INTERVIEW_REPORT_REQUESTED"
+    POSTING_JD_ANALYSIS_REQUESTED = "POSTING_JD_ANALYSIS_REQUESTED"
     
     # AI -> Spring
     APPLICANT_PROFILE_SYNC_COMPLETED = "APPLICANT_PROFILE_SYNC_COMPLETED"
@@ -25,6 +27,7 @@ class EventType(str, Enum):
     INTERVIEW_QUESTION_GENERATED = "INTERVIEW_QUESTION_GENERATED"
     INTERVIEW_TRANSCRIPT_SAVED = "INTERVIEW_TRANSCRIPT_SAVED"
     INTERVIEW_REPORT_COMPLETED = "INTERVIEW_REPORT_COMPLETED"
+    POSTING_JD_ANALYSIS_COMPLETED = "POSTING_JD_ANALYSIS_COMPLETED"
 
 class EventEnvelope(BaseModel, Generic[DataT]):
     event_id: str = Field(..., description="메시지 고유 ID (UUIDv4 또는 ULID)")
@@ -245,6 +248,66 @@ class JDAnalysisCompletedEvent(EventEnvelope[JDAnalysisCompletedData]):
 
 # endregion
 
+# region 공고 JD 분석 (WEI-16 ①: 구직자가 붙여넣은 공고)
+
+# Request Data (Spring -> AI)
+class PostingJdAnalysisRequestedData(BaseModel):
+    applicant_id: int
+    posting_public_id: UUID
+    company_name: str
+    position_name: str
+    # 채용 사이트에서 붙여넣은 원문. 메뉴·복리후생 같은 잡음이 섞여 있다.
+    description: str
+
+class PostingJdAnalysisRequestedEvent(EventEnvelope[PostingJdAnalysisRequestedData]):
+    event_type: Literal[EventType.POSTING_JD_ANALYSIS_REQUESTED]
+
+# Response Data (AI -> Spring)
+class PostingJdAnalysisError(BaseModel):
+    stage: Literal["JD_ANALYSIS"]
+    code: Literal["LLM_UNAVAILABLE", "DB_ERROR", "INTERNAL"]
+
+class JdExperienceLevel(BaseModel):
+    type: Literal["ENTRY", "EXPERIENCED", "ANY", "UNKNOWN"]
+    min_years: Optional[int] = Field(default=None, ge=0)
+
+class JdRequirement(BaseModel):
+    # 공고 안에서 고유한 ID(R1, P1…). 공고 분석(②)의 충족 여부가 이 ID를 가리킨다.
+    requirement_id: str
+    kind: Literal["REQUIRED", "PREFERRED"]
+    text: str
+    skills: List[str] = Field(default_factory=list)
+
+class JdTechSkill(BaseModel):
+    skill: str
+    level: Literal["REQUIRED", "PREFERRED", "MENTIONED"]
+
+class JdCultureSignal(BaseModel):
+    text: str
+    source: Literal["JD", "COMPANY_SITE"]
+    source_url: Optional[str] = None
+
+class PostingJdAnalysisCompletedData(BaseModel):
+    applicant_id: int
+    posting_public_id: UUID
+    outcome: Literal["SUCCEEDED", "FAILED"]
+    # A FAILED result carries only `error`; the analysis fields are null or empty.
+    error: Optional[PostingJdAnalysisError] = None
+    # INSUFFICIENT (이미지 공고 등)도 실패가 아니라 SUCCEEDED다.
+    jd_status: Optional[Literal["OK", "INSUFFICIENT"]] = None
+    job: Optional[str] = None
+    role: Optional[str] = None
+    experience_level: Optional[JdExperienceLevel] = None
+    responsibilities: List[str] = Field(default_factory=list)
+    requirements: List[JdRequirement] = Field(default_factory=list)
+    tech_stack: List[JdTechSkill] = Field(default_factory=list)
+    culture_signals: List[JdCultureSignal] = Field(default_factory=list)
+
+class PostingJdAnalysisCompletedEvent(EventEnvelope[PostingJdAnalysisCompletedData]):
+    event_type: Literal[EventType.POSTING_JD_ANALYSIS_COMPLETED]
+
+# endregion
+
 # region 매칭 요청 및 결과
 
 class MatchingRequestedData(BaseModel):
@@ -284,13 +347,15 @@ RequestEventUnion = Annotated[
         InterviewQuestionRequestedEvent,
         InterviewTranscriptSaveRequestedEvent,
         InterviewReportRequestedEvent,
+        PostingJdAnalysisRequestedEvent,
         ApplicantProfileSyncCompletedEvent,
         JDAnalysisCompletedEvent,
         ApplicantAnalysisCompletedEvent,
         MatchingCompletedEvent,
         InterviewQuestionGeneratedEvent,
         InterviewTranscriptSavedEvent,
-        InterviewReportCompletedEvent
+        InterviewReportCompletedEvent,
+        PostingJdAnalysisCompletedEvent,
     ],
     Field(discriminator='event_type') # event_type 필드를 기준으로 모델을 자동 선택
 ]

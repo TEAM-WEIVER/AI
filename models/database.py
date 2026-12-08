@@ -167,6 +167,26 @@ class ApplicantAnalysisState(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 
+class PostingJdAnalysis(Base):
+    """Latest structured analysis of one pasted job posting (WEI-16 ①) and its contract reply."""
+    __tablename__ = "posting_jd_analyses"
+    __table_args__ = (
+        CheckConstraint("jd_status IN ('OK','INSUFFICIENT')", name="ck_posting_jd_status"),
+    )
+
+    posting_public_id = Column(String(36), primary_key=True)
+    applicant_id = Column(Integer, nullable=False, index=True)
+    request_event_id = Column(String, nullable=False)
+    request_occurred_at = Column(DateTime(timezone=True), nullable=False)
+    input_sha256 = Column(String(64), nullable=False)
+    jd_status = Column(String(20), nullable=False)
+    # Internal analysis: requirement quotes (grounding evidence) stay here and are not sent.
+    analysis = Column(_PORTFOLIO_JSON, nullable=False)
+    completed_result = Column(_PORTFOLIO_JSON, nullable=False)
+    analyzer_version = Column(String(120), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
 class PortfolioGroup(Base):
     __tablename__ = "portfolio_groups"
     __table_args__ = (

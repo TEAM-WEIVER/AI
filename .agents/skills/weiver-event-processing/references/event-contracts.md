@@ -17,7 +17,10 @@ back, retried with backoff, and rejected to the DLQ after the limit.
 
 An `APPLICANT_ANALYSIS_REQUESTED` that exhausts its retries first gets an
 `APPLICANT_ANALYSIS_COMPLETED` with `outcome=FAILED` and `error.stage` /
-`error.code` (`services/analysis_errors.py`), then goes to the DLQ. Immediate
+`error.code` (`services/analysis_errors.py`), then goes to the DLQ. A
+`POSTING_JD_ANALYSIS_REQUESTED` does the same with `POSTING_JD_ANALYSIS_COMPLETED`
+(stage `JD_ANALYSIS`); its idempotency key is `posting_public_id` plus a hash of the
+posting text (`services/posting_jd_analysis.py`), and an older edit arriving late is dropped. Immediate
 rejections and unreadable bodies get no result; Spring's timeout covers them.
 A `FAILED` result is never stored, so a redelivery can still succeed.
 
