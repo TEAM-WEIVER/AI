@@ -100,7 +100,15 @@ class CoverageJudge:
             from modules.llm import REASONING_MODEL_NAME
             from signatures.posting_coverage import JudgeRequirementCoverage
             predictor = dspy.Predict(JudgeRequirementCoverage)
-            prompt = hashlib.sha256((JudgeRequirementCoverage.__doc__ or "").encode("utf-8")).hexdigest()[:12]
+            import json
+            from signatures.posting_coverage import CoverageEntry
+            # The prompt text and the output contract both change what the model is asked for.
+            contract = "\n".join((
+                JudgeRequirementCoverage.__doc__ or "",
+                json.dumps(CoverageEntry.model_json_schema(), sort_keys=True, ensure_ascii=False),
+                str(JudgeRequirementCoverage.model_fields["coverage"].json_schema_extra or {}),
+                str(JudgeRequirementCoverage.model_fields["coverage"].description or "")))
+            prompt = hashlib.sha256(contract.encode("utf-8")).hexdigest()[:12]
             self.version = f"{REASONING_MODEL_NAME}#{prompt}"
         self.predict = predictor
 

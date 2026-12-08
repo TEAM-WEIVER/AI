@@ -301,7 +301,7 @@ async def handle_posting_analysis(
     user_provided_tags, skill_tags = await _extract_skill_tags(turns)
     skill_tags = skill_tags or user_provided_tags
     # 8. Interview topics and project order.
-    focus = interview_focus(coverage, jd["tech_stack"], skill_tags)
+    focus = interview_focus(coverage, jd["tech_stack"], user_provided_tags)
     projects = rank_projects(projects, coverage, jd["tech_stack"], units)
     # 9. Store, then commit before replying.
     record = posting_analysis.analysis_record(

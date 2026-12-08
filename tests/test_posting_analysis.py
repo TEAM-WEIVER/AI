@@ -383,6 +383,34 @@ class CoverageRules(unittest.TestCase):
         self.assertEqual(items[1]["status"], "MET")
         self.assertEqual(items[1]["sources"], ["ESSAY"])
 
+    def test_null_and_int_fields_do_not_fail_the_whole_judge_call(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from modules.requirement_coverage import CoverageJudge
+        from signatures.posting_coverage import CoverageEntry
+        entries = [CoverageEntry.model_validate(raw) for raw in (
+            {"requirement_id": None, "status": "MET", "evidence_unit_ids": ["RS1"]},
+            {"requirement_id": "R1", "status": None, "evidence_unit_ids": ["RS1"], "note": None},
+            {"requirement_id": "P1", "status": "MET", "evidence_unit_ids": [3, " ES1 "], "note": None})]
+        predictor = MagicMock(return_value=SimpleNamespace(coverage=entries))
+        items = CoverageJudge(predictor=predictor).judge(self.REQUIREMENTS, self.units())
+        self.assertEqual(items[0]["status"], "NOT_EVIDENCED")
+        self.assertEqual(items[1]["status"], "MET")
+        self.assertEqual(items[1]["evidence_unit_ids"], ["ES1"])
+        self.assertEqual(items[1]["note"], "")
+
+    def test_judge_version_follows_the_output_contract(self):
+        from unittest.mock import patch
+        from modules.requirement_coverage import CoverageJudge
+        from signatures.posting_coverage import CoverageEntry
+        try:
+            first = CoverageJudge().version
+        except Exception as error:  # the model name module may need settings that are absent here
+            self.skipTest(f"real judge cannot be built: {type(error).__name__}")
+        schema = CoverageEntry.model_json_schema()
+        with patch.object(CoverageEntry, "model_json_schema", return_value={**schema, "extra": 1}):
+            self.assertNotEqual(first, CoverageJudge().version)
+
     def test_reply_keeps_only_contract_fields(self):
         from modules.requirement_coverage import coverage_reply
         items = self.validate([{"requirement_id": "R1", "status": "MET", "evidence_unit_ids": ["RS1"]}])
@@ -790,6 +818,19 @@ class HandlerRegression(HandlerFixture):
         forward.assert_called_once()
         self.assertIn("[수상 이력]\n사내 해커톤 우수상", forward.call_args.kwargs["answer"])
 
+    async def test_empty_submission_succeeds_with_nothing_evidenced(self):
+        from unittest.mock import MagicMock, patch
+        from modules.portfolio_starters import DirectStarterQuestionPipeline
+        generator = MagicMock()
+        with patch.object(self.service, "_starters", DirectStarterQuestionPipeline(generator=generator)):
+            await self.handle(self.request(educations=[], experiences=[], certifications=[], awards=[], essay=[]))
+        sent, _ = self.published()
+        self.assertEqual(sent.data.outcome, "SUCCEEDED")
+        self.assertEqual([c.status for c in sent.data.requirement_coverage], ["NOT_EVIDENCED"] * 3)
+        self.assertEqual(self.row().portfolio_projects, [])
+        self.predictor.assert_not_called()
+        generator.assert_not_called()
+
     async def test_unreadable_pdf_reports_the_issue_and_uses_the_resume(self):
         self.extract.return_value = ("unavailable", None, "encrypted")
         await self.handle()
@@ -821,6 +862,14 @@ class HandlerRegression(HandlerFixture):
                          [("R1", "DEEPEN"), ("R2", "DEEPEN"), ("P1", "PROBE"), (None, "DEEPEN")])
         self.assertEqual((focus[3]["kind"], focus[3]["text"]), ("MENTIONED", "AWS"))
         self.assertEqual(self.row().skill_tags, ["AWS"])
+
+    async def test_related_tag_expansion_is_not_document_evidence_for_focus(self):
+        self.with_pdf()
+        # AWS appears only among the searchable (related) tags, not in the user-provided ones.
+        self.dispatcher.normalize.IT_skills.return_value = (["Python"], ["Python", "AWS"])
+        await self.handle()
+        self.assertNotIn("MENTIONED", [f["kind"] for f in self.row().interview_focus])
+        self.assertEqual(self.row().skill_tags, ["Python", "AWS"])
 
 
 class FailureRegression(HandlerFixture):

@@ -31,8 +31,7 @@ with different content, or a posting owned by another applicant, is rejected to 
 without a reply; a higher version is re-analyzed and replaces the row. A retry-exhausted
 request gets `POSTING_ANALYSIS_COMPLETED` with `outcome=FAILED` and an `error.stage` of
 `PORTFOLIO_DOWNLOAD`, `PORTFOLIO_ANALYSIS`, `JD_ANALYSIS`, `ANALYSIS` or `PROFILE_SAVE`
-(`EMBEDDING` exists in the schema but ② never emits it; unknown stages fall back to
-`ANALYSIS`) and a code of `S3_DOWNLOAD_FAILED`, `LLM_UNAVAILABLE`, `DB_ERROR` or
+(unknown stages fall back to `ANALYSIS`) and a code of `S3_DOWNLOAD_FAILED`, `LLM_UNAVAILABLE`, `DB_ERROR` or
 `INTERNAL`. `requirement_coverage` is empty unless `jd_status=OK`. ② runs the ① analysis
 itself when none is stored but sends no ① reply. Spring draws the ② screen from the ②
 reply alone, because requirement ids can change when ① re-analyzes the posting.

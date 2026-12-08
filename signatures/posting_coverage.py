@@ -3,12 +3,12 @@ from pydantic import BaseModel, Field
 
 
 class CoverageEntry(BaseModel):
-    requirement_id: str
-    # Lenient on purpose: one odd entry must not fail the whole parse. validate_coverage demotes
-    # an unknown status or bad ids per item.
-    status: str = Field(description="MET|PARTIAL|NOT_EVIDENCED")
-    evidence_unit_ids: list[str] | None = Field(default_factory=list)
-    note: str = ""
+    # Lenient on purpose: one odd entry (null or int fields) must not fail the whole parse.
+    # validate_coverage drops an entry without a usable id and demotes an unknown status or bad ids per item.
+    requirement_id: str | None = None
+    status: str | None = Field(default=None, description="MET|PARTIAL|NOT_EVIDENCED")
+    evidence_unit_ids: list[str | int] | None = Field(default_factory=list)
+    note: str | None = ""
 
 
 class JudgeRequirementCoverage(dspy.Signature):

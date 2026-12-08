@@ -31,7 +31,7 @@ class JdAnalysisError(RuntimeError):
 
 def split_lines(text):
     """Split text into lines: tab-joined cells separated, long prose split further into sentences."""
-    text = _INVISIBLE.sub("", text or "").replace(" ", " ").replace("\r", "\n")
+    text = _INVISIBLE.sub("", text or "").replace("\u00a0", " ").replace("\r", "\n")
     units = []
     for raw in text.replace("\t", "\n").split("\n"):
         line = re.sub(r"\s+", " ", raw).strip()

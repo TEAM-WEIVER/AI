@@ -344,7 +344,7 @@ class PostingAnalysisRequestedEvent(EventEnvelope[PostingAnalysisRequestedData])
 
 # Response Data (AI -> Spring)
 class PostingAnalysisError(BaseModel):
-    stage: Literal["PROFILE_SAVE", "EMBEDDING", "PORTFOLIO_DOWNLOAD", "PORTFOLIO_ANALYSIS", "JD_ANALYSIS", "ANALYSIS"]
+    stage: Literal["PROFILE_SAVE", "PORTFOLIO_DOWNLOAD", "PORTFOLIO_ANALYSIS", "JD_ANALYSIS", "ANALYSIS"]
     code: Literal["S3_DOWNLOAD_FAILED", "LLM_UNAVAILABLE", "DB_ERROR", "INTERNAL"]
 
 class RequirementCoverage(BaseModel):

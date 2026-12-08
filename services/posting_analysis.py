@@ -142,6 +142,9 @@ def judge_coverage(requirements, units):
 def generate_portfolio_projects(document):
     """Blocking. Projects of this posting's portfolio, each with one starter question."""
     global _starters
+    # A blank submission has nothing to ask about; it is a result, not a provider failure.
+    if not any((page.get("cleaned") or "").strip() for page in document.get("pages") or []):
+        return []
     if _starters is None:
         _starters = DirectStarterQuestionPipeline()
     projects = []
