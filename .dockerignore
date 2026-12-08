@@ -28,3 +28,6 @@ rendered
 extracted
 samples
 benchmarks/portfolio_pdf/config.yaml
+
+# Offline evaluation tools and local job postings
+evals

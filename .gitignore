@@ -17,22 +17,17 @@ Dockerfile.local
 # Local documentation is not committed.
 /docs/
 
-# Local portfolios and benchmark artifacts can contain candidate information.
-/tests/*
-!/tests/test_applicant_analysis.py
-!/tests/test_applicant_analysis_mq.py
-!/tests/test_jd_eval_scoring.py
-!/tests/test_jd_analysis.py
-!/tests/test_skill_normalize.py
+# tests/test_*.py is the CI suite and is committed. Every tests/ subfolder is local-only:
+# candidate portfolios, benchmarks, experiments and local tests.
+/tests/*/
 benchmark-output/
 rendered/
 extracted/
 samples/
 benchmarks/portfolio_pdf/config.yaml
 
-# Real job postings pasted for evaluation stay local.
-/evals/jd_analysis/private/
-/evals/jd_analysis/reports/
+# Offline LLM evaluation tools, labels and real job postings stay local.
+/evals/
 
 # Claude Code personal settings
 .claude/settings.local.json
