@@ -3,7 +3,10 @@
 Documents become numbered units (RS resume, ES essay, PF portfolio). The model only points at unit
 ids; code drops unknown ids, derives `sources` from the ids and demotes unsupported verdicts.
 """
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
+import re
 
 from modules.jd_analysis import split_lines
 
@@ -13,19 +16,54 @@ STATUSES = ("MET", "PARTIAL", "NOT_EVIDENCED")
 NOTE_LIMIT = 200
 
 
+KST = timezone(timedelta(hours=9))
+_YEAR_MONTH = re.compile(r"(\d{4})\D{0,2}(\d{1,2})")
+
+
 class CoverageJudgeError(RuntimeError):
     """The provider call failed or returned nothing usable. Message carries no document text."""
 
 
-def build_units(data, portfolio_document):
-    """Numbered document lines in RS -> ES -> PF order; the first line past the cap ends the list."""
+def _year_month(value):
+    match = _YEAR_MONTH.match((value or "").strip())
+    if match is None or not 1 <= int(match[2]) <= 12:
+        return None
+    return int(match[1]), int(match[2])
+
+
+def experience_period(start, end, today):
+    """'5년 9개월' from start to end (or today for a current job); None when a date is unreadable.
+
+    The judge reads years of experience from this, so it never has to guess today's date.
+    """
+    begin = _year_month(start)
+    finish = _year_month(end) if end else (today.year, today.month)
+    if begin is None or finish is None:
+        return None
+    months = (finish[0] - begin[0]) * 12 + finish[1] - begin[1]
+    if months < 0:
+        return None
+    years, months = divmod(months, 12)
+    if not years and not months:
+        return "1개월 미만"
+    return " ".join(part for part in (f"{years}년" if years else "", f"{months}개월" if months else "") if part)
+
+
+def build_units(data, portfolio_document, today=None):
+    """Numbered document lines in RS -> ES -> PF order; the first line past the cap ends the list.
+
+    `today` (a date, default today in KST) is the end of a current job's period.
+    """
+    today = today or datetime.now(KST).date()
     entries = {"RS": [], "ES": [], "PF": []}
     for edu in data.educations:
         parts = [edu.school_name, edu.major, edu.education_level, edu.graduation_status]
         entries["RS"].append(("학력: " + " ".join(p for p in parts if p), None))
     for exp in data.experiences:
+        period = experience_period(exp.start_date, exp.end_date, today)
         entries["RS"].append((f"경력: {exp.experience_name} · {exp.position_title} · {exp.employment_type}"
-                             f" · {exp.start_date}~{exp.end_date or '현재'}", None))
+                             f" · {exp.start_date}~{exp.end_date or '현재'}" + (f" ({period})" if period else ""),
+                             None))
         entries["RS"].extend((line, None) for line in split_lines(exp.responsibilities))
     for name in data.certifications:
         entries["RS"].append((f"자격증: {name}", None))
@@ -37,14 +75,14 @@ def build_units(data, portfolio_document):
     for page in (portfolio_document or {}).get("pages", []):
         entries["PF"].extend((line, page["page"]) for line in split_lines(page.get("cleaned")))
 
-    units, total, truncated = [], 0, False
+    units, total = [], 0
     for prefix in ("RS", "ES", "PF"):
         for number, (text, page) in enumerate(entries[prefix], 1):
             if total + len(text) > MAX_UNIT_CHARS:
                 return units, True
             total += len(text)
             units.append({"id": f"{prefix}{number}", "text": text, "page": page})
-    return units, truncated
+    return units, False
 
 
 def _item(requirement, status, ids, texts, note):
@@ -89,26 +127,24 @@ def coverage_reply(items):
     return [{k: item[k] for k in ("requirement_id", "kind", "text", "status", "sources")} for item in items]
 
 
+def contract_hash(docstring, entry_schema, output_desc):
+    """12-char hash of what the model is asked for: prompt text, item schema and output description."""
+    contract = "\n".join((docstring or "", json.dumps(entry_schema, sort_keys=True, ensure_ascii=False),
+                          output_desc or ""))
+    return hashlib.sha256(contract.encode("utf-8")).hexdigest()[:12]
+
+
 class CoverageJudge:
     def __init__(self, predictor=None):
         self.injected = predictor is not None
         # Stored with each result so a model or prompt change can be told apart later.
         self.version = "injected"
         if predictor is None:
-            import hashlib
             import dspy
             from modules.llm import REASONING_MODEL_NAME
-            from signatures.posting_coverage import JudgeRequirementCoverage
+            from signatures.posting_coverage import COVERAGE_DESC, CoverageEntry, JudgeRequirementCoverage
             predictor = dspy.Predict(JudgeRequirementCoverage)
-            import json
-            from signatures.posting_coverage import CoverageEntry
-            # The prompt text and the output contract both change what the model is asked for.
-            contract = "\n".join((
-                JudgeRequirementCoverage.__doc__ or "",
-                json.dumps(CoverageEntry.model_json_schema(), sort_keys=True, ensure_ascii=False),
-                str(JudgeRequirementCoverage.model_fields["coverage"].json_schema_extra or {}),
-                str(JudgeRequirementCoverage.model_fields["coverage"].description or "")))
-            prompt = hashlib.sha256(contract.encode("utf-8")).hexdigest()[:12]
+            prompt = contract_hash(JudgeRequirementCoverage.__doc__, CoverageEntry.model_json_schema(), COVERAGE_DESC)
             self.version = f"{REASONING_MODEL_NAME}#{prompt}"
         self.predict = predictor
 

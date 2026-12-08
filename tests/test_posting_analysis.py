@@ -1,5 +1,5 @@
 """POSTING_ANALYSIS_* contract and routing (WEI-16 ②)."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -239,7 +239,7 @@ class CoverageRules(unittest.TestCase):
         from modules.portfolio_documents import document_from_text
         from modules.requirement_coverage import build_units
         doc = document_from_text("프로젝트 A 진행\n프로젝트 B 진행", "pdf")
-        units, truncated = build_units(self.data(), doc)
+        units, truncated = build_units(self.data(), doc, today=date(2026, 12, 9))
         self.assertFalse(truncated)
         ids = [u["id"] for u in units]
         prefixes = [i[:2] for i in ids]
@@ -248,13 +248,30 @@ class CoverageRules(unittest.TestCase):
         self.assertEqual(ids[0], "RS1")
         by_id = {u["id"]: u for u in units}
         self.assertEqual(by_id["RS1"]["text"], "학력: 가상대학교 컴퓨터공학 학사 졸업")
-        self.assertEqual(by_id["RS2"]["text"], "경력: 회사 A · 백엔드 · 정규직 · 2021-03~현재")
+        self.assertEqual(by_id["RS2"]["text"], "경력: 회사 A · 백엔드 · 정규직 · 2021-03~현재 (5년 9개월)")
         self.assertEqual(by_id["RS3"]["text"], "주문 API 개발")
         self.assertEqual(by_id["RS4"]["text"], "자격증: 정보처리기사")
         self.assertEqual(by_id["RS5"]["text"], "수상: 사내 해커톤 우수상 (회사 A, 2022-11)")
         self.assertIsNone(by_id["RS1"]["page"])
         self.assertEqual(by_id["PF1"]["page"], 1)
         self.assertEqual(by_id["PF2"]["text"], "프로젝트 B 진행")
+
+    def test_experience_period_is_computed_by_code(self):
+        from modules.requirement_coverage import experience_period
+        today = date(2026, 12, 9)
+        self.assertEqual(experience_period("2021-03", None, today), "5년 9개월")
+        self.assertEqual(experience_period("2019.01", "2021-01-31", today), "2년")
+        self.assertEqual(experience_period("202605", "", today), "7개월")
+        self.assertEqual(experience_period("2026-12", None, today), "1개월 미만")
+        for start, end in (("미정", None), ("2021-13", None), ("2022-05", "2021-01"), ("2021-03", "재직중")):
+            self.assertIsNone(experience_period(start, end, today))
+
+    def test_unreadable_dates_keep_the_header_without_a_period(self):
+        from modules.requirement_coverage import build_units
+        data = self.data(experiences=[{"experience_name": "회사 A", "position_title": "백엔드",
+                                       "employment_type": "정규직", "start_date": "미정", "end_date": None}])
+        units, _ = build_units(data, None, today=date(2026, 12, 9))
+        self.assertIn("경력: 회사 A · 백엔드 · 정규직 · 미정~현재", [u["text"] for u in units])
 
     def test_award_without_issuer_and_empty_education_parts(self):
         from modules.requirement_coverage import build_units
@@ -399,17 +416,28 @@ class CoverageRules(unittest.TestCase):
         self.assertEqual(items[1]["evidence_unit_ids"], ["ES1"])
         self.assertEqual(items[1]["note"], "")
 
-    def test_judge_version_follows_the_output_contract(self):
-        from unittest.mock import patch
+    def test_null_inside_the_evidence_list_is_dropped_per_item(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
         from modules.requirement_coverage import CoverageJudge
         from signatures.posting_coverage import CoverageEntry
-        try:
-            first = CoverageJudge().version
-        except Exception as error:  # the model name module may need settings that are absent here
-            self.skipTest(f"real judge cannot be built: {type(error).__name__}")
+        entries = [CoverageEntry.model_validate(
+            {"requirement_id": "R1", "status": "MET", "evidence_unit_ids": [None, "RS1"]})]
+        items = CoverageJudge(predictor=MagicMock(return_value=SimpleNamespace(coverage=entries))) \
+            .judge(self.REQUIREMENTS, self.units())
+        self.assertEqual(items[0]["status"], "MET")
+        self.assertEqual(items[0]["evidence_unit_ids"], ["RS1"])
+
+    def test_judge_version_follows_the_output_contract(self):
+        from modules.requirement_coverage import contract_hash
+        from signatures.posting_coverage import COVERAGE_DESC, CoverageEntry
         schema = CoverageEntry.model_json_schema()
-        with patch.object(CoverageEntry, "model_json_schema", return_value={**schema, "extra": 1}):
-            self.assertNotEqual(first, CoverageJudge().version)
+        first = contract_hash("prompt", schema, COVERAGE_DESC)
+        self.assertRegex(first, r"^[0-9a-f]{12}$")
+        self.assertEqual(first, contract_hash("prompt", dict(reversed(list(schema.items()))), COVERAGE_DESC))
+        self.assertNotEqual(first, contract_hash("prompt 2", schema, COVERAGE_DESC))
+        self.assertNotEqual(first, contract_hash("prompt", {**schema, "extra": 1}, COVERAGE_DESC))
+        self.assertNotEqual(first, contract_hash("prompt", schema, COVERAGE_DESC + "!"))
 
     def test_reply_keeps_only_contract_fields(self):
         from modules.requirement_coverage import coverage_reply

@@ -7,8 +7,12 @@ class CoverageEntry(BaseModel):
     # validate_coverage drops an entry without a usable id and demotes an unknown status or bad ids per item.
     requirement_id: str | None = None
     status: str | None = Field(default=None, description="MET|PARTIAL|NOT_EVIDENCED")
-    evidence_unit_ids: list[str | int] | None = Field(default_factory=list)
+    evidence_unit_ids: list[str | int | None] | None = Field(default_factory=list)
     note: str | None = ""
+
+
+COVERAGE_DESC = ("요건마다 {requirement_id, status: MET|PARTIAL|NOT_EVIDENCED, evidence_unit_ids: list[str], "
+                 "note: str}. 제공된 id만 사용한다.")
 
 
 class JudgeRequirementCoverage(dspy.Signature):
@@ -30,5 +34,4 @@ class JudgeRequirementCoverage(dspy.Signature):
 
     requirements: str = dspy.InputField(desc="JSON. 판정할 요건 목록 [{requirement_id, kind, text, skills}]")
     units: str = dspy.InputField(desc="JSON. 지원자 서류 줄 목록 [{id, text}]")
-    coverage: list[CoverageEntry] = dspy.OutputField(
-        desc="요건마다 {requirement_id, status: MET|PARTIAL|NOT_EVIDENCED, evidence_unit_ids: list[str], note: str}. 제공된 id만 사용한다.")
+    coverage: list[CoverageEntry] = dspy.OutputField(desc=COVERAGE_DESC)
