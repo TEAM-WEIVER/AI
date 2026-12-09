@@ -70,9 +70,79 @@ class IsolatedRegression(unittest.TestCase):
         print(result.stderr, end="")
 
 
+def req(rid, kind, status):
+    """interview_focus-shaped item."""
+    return {"requirement_id": rid, "kind": kind, "text": f"text {rid}", "status": status,
+            "mode": "DEEPEN" if status in ("MET", "PARTIAL") else "PROBE",
+            "skills": ["Java"], "evidence_quotes": []}
+
+
+def ids(topics):
+    return [(t["question_number"], t["requirement_id"], t["mode"]) for t in topics]
+
+
+class TopicRules(unittest.TestCase):
+    F = [req("R1", "REQUIRED", "PARTIAL"), req("R2", "REQUIRED", "MET"), req("R3", "REQUIRED", "NOT_EVIDENCED"),
+         req("P1", "PREFERRED", "MET"), req("P2", "PREFERRED", "NOT_EVIDENCED")]
+
+    def test_strength_then_weakness(self):
+        from modules.posting_focus import pick_interview_topics
+        self.assertEqual(ids(pick_interview_topics(self.F, {}, [1, 2], True)), [(1, "R1", "DEEPEN"), (2, "R3", "PROBE")])
+
+    def test_portfolio_only_strength_is_skipped(self):
+        from modules.posting_focus import pick_interview_topics
+        F = self.F
+        self.assertEqual(ids(pick_interview_topics(F, {"R1": ["PORTFOLIO"]}, [1, 2], True)),
+                         [(1, "R2", "DEEPEN"), (2, "R3", "PROBE")])
+        self.assertEqual(ids(pick_interview_topics(F, {"R1": ["PORTFOLIO"]}, [1, 2], False))[0], (1, "R1", "DEEPEN"))
+
+    def test_missing_side_falls_back_in_priority_order(self):
+        from modules.posting_focus import pick_interview_topics
+        no_weak = [f for f in self.F if f["requirement_id"] not in ("R3", "P2")]
+        self.assertEqual(ids(pick_interview_topics(no_weak, {}, [1, 2], True)), [(1, "R1", "DEEPEN"), (2, "R2", "DEEPEN")])
+        only_weak = [req("R3", "REQUIRED", "NOT_EVIDENCED")]
+        self.assertEqual(ids(pick_interview_topics(only_weak, {}, [1, 2], True)), [(1, "R3", "PROBE")])
+
+    def test_preferred_fills_when_no_required_on_that_side(self):
+        from modules.posting_focus import pick_interview_topics
+        pref = [req("R2", "REQUIRED", "MET"), req("P2", "PREFERRED", "NOT_EVIDENCED")]
+        self.assertEqual(ids(pick_interview_topics(pref, {}, [1, 2], True)), [(1, "R2", "DEEPEN"), (2, "P2", "PROBE")])
+
+    def test_three_slots_without_portfolio(self):
+        from modules.posting_focus import pick_interview_topics
+        self.assertEqual(ids(pick_interview_topics(self.F, {}, [1, 2, 3], False)),
+                         [(1, "R1", "DEEPEN"), (2, "R3", "PROBE"), (3, "R2", "DEEPEN")])
+
+    def test_mentioned_skill_only_fills_leftover_slots(self):
+        from modules.posting_focus import pick_interview_topics
+        mentioned = {"requirement_id": None, "kind": "MENTIONED", "text": "Redis", "status": None, "mode": "DEEPEN",
+                     "skills": ["Redis"], "evidence_quotes": []}
+        self.assertEqual(ids(pick_interview_topics([self.F[2], mentioned], {}, [1, 2], True)),
+                         [(1, "R3", "PROBE"), (2, None, "DEEPEN")])
+
+    def test_empty_focus_gives_no_topics(self):
+        from modules.posting_focus import pick_interview_topics
+        self.assertEqual(pick_interview_topics([], {}, [1, 2], True), [])
+
+    def test_inputs_are_not_mutated(self):
+        import copy
+        from modules.posting_focus import pick_interview_topics
+        focus, sources = copy.deepcopy(self.F), {"R1": ["PORTFOLIO"]}
+        topics = pick_interview_topics(focus, sources, [1, 2], True)
+        topics[0]["skills"].append("X")
+        self.assertEqual(focus, self.F)
+        self.assertEqual(sources, {"R1": ["PORTFOLIO"]})
+
+    def test_jd_topics_required_first_without_mode(self):
+        from modules.posting_focus import jd_topics
+        reqs = [{"requirement_id": "P1", "kind": "PREFERRED", "text": "p", "skills": []},
+                {"requirement_id": "R1", "kind": "REQUIRED", "text": "r", "skills": ["Java"]}]
+        self.assertEqual(ids(jd_topics(reqs, [1, 2])), [(1, "R1", None), (2, "P1", None)])
+
+
 # Child-process classes (later tasks add TopicRules, PinningRegression, HandlerRegression here).
 PARENT_CLASSES = (IsolatedRegression,)
-CHILD_CLASSES = (ContractRegression,)
+CHILD_CLASSES = (ContractRegression, TopicRules)
 
 
 def load_tests(loader, tests, pattern):
