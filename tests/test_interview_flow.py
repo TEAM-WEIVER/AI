@@ -101,6 +101,31 @@ class InterviewFlowTest(unittest.TestCase):
         self.assertNotIn("posting_requirement", plan)
         self.assertEqual(plan["topic"], "")
 
+    def test_posting_topics_ignored_on_starter_slots_in_legacy_shape(self):
+        starters = [{"project_title": f"프로젝트{i}", "question": "q", "purpose": "p", "warning_pages": [], "project_text": "t"} for i in (1, 2, 3)]
+        topics = [{"question_number": 1, "requirement_id": "R1", "kind": "REQUIRED", "text": "A", "skills": [], "mode": "PROBE"},
+                  {"question_number": 2, "requirement_id": "R2", "kind": "REQUIRED", "text": "B", "skills": [], "mode": "DEEPEN"}]
+        iv = interview.Interview(db=None, session_id=0, job="", essays="", role="", name="", user_id=1,
+                                 technical_question_count=3, starter_questions=starters,
+                                 portfolio_question_number=None, posting_topics=topics)
+        for n in (1, 2):
+            plan = iv._assessment_plan(interview._slot_for_code(f"S_0{n}_00", 3, None))
+            self.assertEqual(plan["topic"], f"프로젝트{n}")
+            self.assertNotIn("posting_requirement", plan)
+            self.assertFalse(plan["question_intent"].startswith("서류에 근거가 없는"))
+
+    def test_probe_prefixes_result_intent_and_deepen_does_not(self):
+        topics = [{"question_number": 1, "requirement_id": "R1", "kind": "REQUIRED", "text": "A", "skills": [], "mode": "PROBE"},
+                  {"question_number": 2, "requirement_id": "R2", "kind": "REQUIRED", "text": "B", "skills": [], "mode": "DEEPEN"}]
+        starter = {"project_title": "p", "question": "q", "purpose": "p", "warning_pages": [], "project_text": "t"}
+        iv = interview.Interview(db=None, session_id=0, job="", essays="", role="", name="", user_id=1,
+                                 starter_questions=[starter], portfolio_question_number=3, posting_topics=topics)
+        result = types.SimpleNamespace(question_intent="의도", focus_topic="")
+        slot = lambda code: interview._slot_for_code(code, 3, 3)
+        self.assertEqual(iv._assessment_plan(slot("S_01_00"), result)["question_intent"],
+                         "서류에 근거가 없는 요건이다. 경험을 단정하지 말고 원리나 비슷한 경험에서 시작한다. 의도")
+        self.assertEqual(iv._assessment_plan(slot("S_02_00"), result)["question_intent"], "의도")
+
     def test_culture_retry_moves_to_next_regular_question(self):
         self.assertTrue(interview._can_retry_culture_answer("C_01_00"))
         self.assertFalse(interview._can_retry_culture_answer("C_01_R1"))

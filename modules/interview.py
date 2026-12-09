@@ -456,7 +456,7 @@ class Interview:
         starter = self._starter_for_slot(slot)
         root = self.assessment_plans.get(f"S_{slot.question_number:02d}_00") or {}
         posting = None
-        if slot.phase == "technical" and slot.question_number != self.portfolio_question_number:
+        if slot.phase == "technical" and not starter:
             posting = self.posting_topics.get(slot.question_number)
         intent = self._response_text(result, "question_intent") if result is not None else ""
         if posting and posting.get("mode") == "PROBE":
