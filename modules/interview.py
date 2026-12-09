@@ -234,11 +234,15 @@ def legacy_state_for_code(question_code: str) -> int:
     return LEGACY_CODE_TO_STATE.get(base_code, 999)
 
 
+POSTING_PROBE_INTENT = "서류에 근거가 없는 요건이다. 경험을 단정하지 말고 원리나 비슷한 경험에서 시작한다."
+
+
 class Interview:
     def __init__(self, db: Session, session_id: int, job: str, essays: str, role: str, name: str, user_id: int,
                  technical_question_count: int = TECHNICAL_MAIN_QUESTION_COUNT, starter_questions: Optional[list[dict]] = None,
                  portfolio_question_number: int | None = None, assessment_plans=None,
-                 evidence_context: str = "", evidence_schema: str = ""):
+                 evidence_context: str = "", evidence_schema: str = "",
+                 posting_topics: Optional[list[dict]] = None):
         _build_regular_slots(technical_question_count, portfolio_question_number)
         self.technical_question_count=technical_question_count
         self.portfolio_question_number=portfolio_question_number
@@ -256,6 +260,7 @@ class Interview:
         self.session_id = session_id
         self.user_id = user_id
         self.assessment_plans = dict(assessment_plans or {})
+        self.posting_topics = {t["question_number"]: t for t in posting_topics or []}
         self.evidence_context = evidence_context
         self.evidence_schema = evidence_schema
         self.evidence_observations = None
@@ -450,10 +455,19 @@ class Interview:
     def _assessment_plan(self, slot, result=None):
         starter = self._starter_for_slot(slot)
         root = self.assessment_plans.get(f"S_{slot.question_number:02d}_00") or {}
-        return assessment_plan(slot.code, portfolio=bool(starter),
-            topic=root.get("topic") or (starter or {}).get("project_title", "")
+        posting = None
+        if slot.phase == "technical" and slot.question_number != self.portfolio_question_number:
+            posting = self.posting_topics.get(slot.question_number)
+        intent = self._response_text(result, "question_intent") if result is not None else ""
+        if posting and posting.get("mode") == "PROBE":
+            intent = f"{POSTING_PROBE_INTENT} {intent}" if intent else POSTING_PROBE_INTENT
+        plan = assessment_plan(slot.code, portfolio=bool(starter),
+            topic=root.get("topic") or (posting or {}).get("text") or (starter or {}).get("project_title", "")
                 or (self._response_text(result, "focus_topic") if result is not None else ""),
-            intent=self._response_text(result, "question_intent") if result is not None else "")
+            intent=intent)
+        if plan is not None and posting:
+            plan["posting_requirement"] = {"requirement_id": posting.get("requirement_id"), "mode": posting.get("mode")}
+        return plan
 
     async def _generate_technical_question(
         self,

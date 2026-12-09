@@ -77,6 +77,30 @@ class InterviewFlowTest(unittest.TestCase):
             ],
         )
 
+    def test_posting_topic_fixes_the_block_topic_and_probe_intent(self):
+        starter = {"project_title": "주문 시스템", "question": "q", "purpose": "p", "warning_pages": [], "project_text": "t"}
+        topics = [{"question_number": 1, "requirement_id": "R1", "kind": "REQUIRED", "text": "Java/Spring 서버 개발", "skills": [], "mode": "DEEPEN"},
+                  {"question_number": 2, "requirement_id": "R3", "kind": "REQUIRED", "text": "AWS 기반 서비스 운영", "skills": [], "mode": "PROBE"}]
+        iv = interview.Interview(db=None, session_id=0, job="", essays="", role="", name="", user_id=1,
+                                 starter_questions=[starter], portfolio_question_number=3, posting_topics=topics)
+        slot = lambda code: interview._slot_for_code(code, 3, 3)
+        root2 = iv._assessment_plan(slot("S_02_00"))
+        self.assertEqual(root2["topic"], "AWS 기반 서비스 운영")
+        self.assertEqual(root2["posting_requirement"], {"requirement_id": "R3", "mode": "PROBE"})
+        self.assertTrue(root2["question_intent"].startswith("서류에 근거가 없는 요건이다."))
+        self.assertEqual(iv._assessment_plan(slot("S_01_00"))["topic"], "Java/Spring 서버 개발")
+        self.assertNotIn("posting_requirement", iv._assessment_plan(slot("S_03_00")))
+        iv.assessment_plans["S_02_00"] = root2
+        self.assertEqual(iv._assessment_plan(slot("S_02_01"))["topic"], "AWS 기반 서비스 운영")
+
+    def test_without_posting_topics_plans_are_unchanged(self):
+        starter = {"project_title": "주문 시스템", "question": "q", "purpose": "p", "warning_pages": [], "project_text": "t"}
+        iv = interview.Interview(db=None, session_id=0, job="", essays="", role="", name="", user_id=1,
+                                 starter_questions=[starter], portfolio_question_number=3)
+        plan = iv._assessment_plan(interview._slot_for_code("S_01_00", 3, 3))
+        self.assertNotIn("posting_requirement", plan)
+        self.assertEqual(plan["topic"], "")
+
     def test_culture_retry_moves_to_next_regular_question(self):
         self.assertTrue(interview._can_retry_culture_answer("C_01_00"))
         self.assertFalse(interview._can_retry_culture_answer("C_01_R1"))
