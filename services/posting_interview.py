@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 import logging
 
-from models.database import PostingAnalysis, PostingJdAnalysis
+from models.database import InterviewSession, PostingAnalysis, PostingJdAnalysis
 from modules.portfolio_selection import eligible_candidates
 
 logger = logging.getLogger(__name__)
@@ -117,3 +117,21 @@ def log_not_pinned(interview_session_id, applicant_id, posting_public_id) -> Non
     """A session pinned before ③ (or by the internal API) keeps its applicant-level input."""
     logger.info("Interview snapshot has no posting input; continuing applicant-level. interview_session_id=%s "
                 "applicant_id=%s posting_public_id=%s", interview_session_id, applicant_id, posting_public_id)
+
+
+def assert_session_posting(db, session_id: str, posting_public_id: str | None) -> None:
+    """Later question and report requests must name the posting the session pinned (null included).
+
+    A missing session or a snapshot without `posting` (pinned before ③ or by the internal API) is not checked.
+    """
+    from services.portfolio import PortfolioSelectionError
+    row = db.query(InterviewSession).filter(InterviewSession.external_session_id == str(session_id)).one_or_none()
+    snapshot = row.portfolio_context if row is not None else None
+    posting = snapshot.get("posting") if isinstance(snapshot, dict) else None
+    if not isinstance(posting, dict):
+        return
+    requested = None if posting_public_id is None else str(posting_public_id)
+    if posting.get("requested_posting_public_id") != requested:
+        logger.warning("Interview posting mismatch. interview_session_id=%s pinned_posting_public_id=%s "
+                       "posting_public_id=%s", session_id, posting.get("requested_posting_public_id"), requested)
+        raise PortfolioSelectionError("Interview posting mismatch.")

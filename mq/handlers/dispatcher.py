@@ -68,6 +68,7 @@ from services.portfolio import prepare_portfolio, prepare_interview_context, ses
 from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint, extract_submission_document
 from services.analysis_errors import analysis_stage, failure_reason
 from services import posting_analysis, posting_jd_analysis
+from services.posting_interview import PostingRequest, assert_session_posting
 from modules.portfolio_documents import document_from_text
 from services.interview_evidence import assert_question_redelivery, prepare_live_evidence, generated_context
 
@@ -450,6 +451,7 @@ async def handle_interview_question(
 ):
     data = request_event.data
     assert_session_owner(db,data.applicant_id,data.interview_session_id)
+    assert_session_posting(db, data.interview_session_id, _posting_id(data))
     session_id = str(data.interview_session_id)
     saved_question = db.query(InterviewQuestion).filter(
         InterviewQuestion.interview_session_id == session_id,
@@ -558,6 +560,7 @@ async def handle_interview_report(
 ):
     data = request_event.data
     assert_session_owner(db,data.applicant_id,data.interview_session_id)
+    assert_session_posting(db, data.interview_session_id, _posting_id(data))
     transcript = db.query(InterviewTranscript).filter(
         InterviewTranscript.interview_session_id == data.interview_session_id
     ).one_or_none()
@@ -1032,20 +1035,22 @@ async def _generate_interview_question(
     session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
-    context=await prepare_interview_context(db,data.applicant_id,session_id,essays,role=data.role,job=data.job)
+    context=await prepare_interview_context(db,data.applicant_id,session_id,essays,role=data.role,job=data.job,
+        posting_request=PostingRequest(_posting_id(data)))
     # Release the snapshot lock before planning/generating the first live question.
     # If generation fails, a retry still reuses the same selected project.
     await run_db_task(db.commit)
     starters=session_starters(db,context)
     essays=context.profile_text
+    posting = context.posting or {}
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
     live = await run_db_task(prepare_live_evidence, db, data)
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
-        job=data.job,
+        job=posting.get("job") or data.job,
         essays=essays,
-        role=data.role,
+        role=posting.get("role") or data.role,
         name=data.applicant_name,
         user_id=data.applicant_id,
         technical_question_count=context.technical_question_count,
@@ -1053,6 +1058,7 @@ async def _generate_interview_question(
         portfolio_question_number=context.portfolio_question_number,
         assessment_plans=live["plans"], evidence_context=live["evidence_context"],
         evidence_schema=live["evidence_schema"],
+        posting_topics=posting.get("topics"),
     )
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,
@@ -1063,6 +1069,10 @@ async def _generate_interview_question(
     metadata = generated_context(question_source_context(db, data.applicant_id, session_id, next_code),
         question_manager.assessment_plans.get(next_code), live, question_manager.evidence_observations, data)
     return next_code, question, metadata
+
+
+def _posting_id(data) -> str | None:
+    return str(data.posting_public_id) if data.posting_public_id else None
 
 
 def _asked_interview_questions(db: Session, session_id: str, before_sequence: int) -> str:

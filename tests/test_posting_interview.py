@@ -160,8 +160,8 @@ FIRST_PROJECT_STARTER_ID = "starter-1"
 NO_PORTFOLIO_PLAN = {"starters": [], "selection": {"candidate_ids": [], "strategy": "no_valid_portfolio"}}
 
 
-class PinningRegression(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase):
-    """prepare_interview_context picks ② → ① → applicant input on the first question and pins it."""
+class PinningFixture(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase):
+    """Applicant 42 with ② / ① rows and a fake portfolio planner."""
 
     def setUp(self):
         super().setUp()
@@ -178,7 +178,7 @@ class PinningRegression(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase
         self.db.commit()
 
     def save_posting(self, version=1, applicant_id=42, profile_text="공고별 서류", projects=None, jd_status="OK",
-                     focus=None):
+                     focus=None, role="BACKEND"):
         sources = {"R1": ["RESUME", "PORTFOLIO"], "R2": ["RESUME"], "R3": [], "P1": ["RESUME"], "P2": []}
         focus = TopicRules.F if focus is None else focus
         record = self.record(
@@ -188,7 +188,7 @@ class PinningRegression(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase
             interview_focus=focus,
             portfolio_projects=[posting_project(1, "Aurora"), posting_project(2, "Borealis")]
             if projects is None else projects,
-            completed_result={"outcome": "SUCCEEDED", "job": "DEVELOPER", "role": "BACKEND",
+            completed_result={"outcome": "SUCCEEDED", "job": "DEVELOPER", "role": role,
                               "submission_version": version, "jd_status": jd_status})
         event = self.request(version=version, event_id=f"analysis-{version}", seconds=version,
                              applicant_id=applicant_id)
@@ -213,6 +213,10 @@ class PinningRegression(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase
     def stored_snapshot(self):
         with self.factory() as other:
             return other.query(self.models.InterviewSession).one().portfolio_context
+
+
+class PinningRegression(PinningFixture):
+    """prepare_interview_context picks ② → ① → applicant input on the first question and pins it."""
 
     async def test_posting_analysis_is_pinned_with_its_documents_and_topics(self):
         self.save_posting()
@@ -344,9 +348,134 @@ class PinningRegression(PostingAnalysisFixture, unittest.IsolatedAsyncioTestCase
         self.assertEqual(posting_starters([]), [])
 
 
+OTHER_POSTING_ID = "9b2f6d1e-3c4a-4e8b-9f10-2a3b4c5d6e7f"
+
+
+class HandlerRegression(PinningFixture):
+    """The dispatcher pins the posting input on the first question and rejects a different posting later."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest.mock import AsyncMock, MagicMock
+        profile = self.db.query(self.models.ApplicantProfile).one()
+        profile.essays = [{"question": "지원 동기", "answer": "지원자 서류"}]
+        self.db.commit()
+        self.manager = self.dispatcher.InterviewQuestionManager
+        self.manager.return_value.generate_next_question = AsyncMock(return_value=("S_01_00", "질문"))
+        self.manager.return_value.assessment_plans = {}
+        self.manager.return_value.evidence_observations = None
+        self.channel = MagicMock()
+
+    async def ask(self, event_id="iq-1", **data):
+        await self.dispatcher.handle_interview_question(parse(question_body(event_id=event_id, **data)),
+                                                        self.db, self.channel)
+
+    async def report(self, **data):
+        await self.dispatcher.handle_interview_report(parse(report_body(**data)), self.db, self.channel)
+
+    def second(self, posting_public_id):
+        data = {"sequence": 2, "last_question_code": "S_01_00",
+                "last_interview": {"question": "질문", "answer": "답변"}}
+        if posting_public_id is not None:
+            data["posting_public_id"] = posting_public_id
+        return data
+
+    def published(self):
+        return [call.args[1].data.question for call in self.dispatcher.publish_event.await_args_list]
+
+    def saved_count(self):
+        with self.factory() as other:
+            return other.query(self.models.InterviewQuestion).count()
+
+    async def test_first_question_uses_the_pinned_posting(self):
+        self.save_posting()
+        await self.ask(posting_public_id=POSTING_ID, role="FRONTEND", job="요청 직군")
+        kwargs = self.manager.call_args.kwargs
+        self.assertEqual(kwargs["essays"], "공고별 서류")
+        self.assertEqual((kwargs["role"], kwargs["job"]), ("BACKEND", "DEVELOPER"))
+        self.assertEqual([t["requirement_id"] for t in kwargs["posting_topics"]], ["R1", "R3"])
+        self.assertEqual([s["starter_id"] for s in kwargs["starter_questions"]], [FIRST_PROJECT_STARTER_ID])
+        self.assertEqual(self.stored_snapshot()["posting"]["requested_posting_public_id"], POSTING_ID)
+        self.assertEqual(self.published(), ["질문"])
+
+    async def test_null_posting_role_falls_back_to_request(self):
+        self.save_posting(role=None)
+        await self.ask(posting_public_id=POSTING_ID, role="FRONTEND")
+        kwargs = self.manager.call_args.kwargs
+        self.assertEqual((kwargs["role"], kwargs["job"]), ("FRONTEND", "DEVELOPER"))
+        self.assertEqual(kwargs["essays"], "공고별 서류")
+
+    async def test_second_question_with_another_posting_is_rejected(self):
+        from services.portfolio import PortfolioSelectionError
+        self.save_posting()
+        await self.ask(posting_public_id=POSTING_ID)
+        for posting_public_id in (OTHER_POSTING_ID, None):
+            with self.subTest(posting_public_id=posting_public_id):
+                with self.assertLogs("services.posting_interview", "WARNING") as logs, \
+                        self.assertRaisesRegex(PortfolioSelectionError, "Interview posting mismatch."):
+                    await self.ask(event_id="iq-2", **self.second(posting_public_id))
+                self.assertIn(SESSION_ID, logs.output[0])
+                self.assertNotIn("공고별 서류", logs.output[0])
+                self.db.rollback()
+                self.assertEqual(self.manager.call_count, 1)
+                self.assertEqual(self.published(), ["질문"])
+                self.assertEqual(self.saved_count(), 1)
+
+    async def test_report_with_another_posting_is_rejected(self):
+        from unittest.mock import patch
+        from services.portfolio import PortfolioSelectionError
+        self.save_posting()
+        await self.prepare()
+        self.db.add(self.models.InterviewTranscript(interview_session_id=SESSION_ID, applicant_id=42,
+                                                    skill_interview={"turns": []}, culture_interview={"turns": []}))
+        self.db.commit()
+        for posting_public_id in (OTHER_POSTING_ID, None):
+            with self.subTest(posting_public_id=posting_public_id):
+                data = {} if posting_public_id is None else {"posting_public_id": posting_public_id}
+                with self.assertLogs("services.posting_interview", "WARNING"), \
+                        self.assertRaisesRegex(PortfolioSelectionError, "Interview posting mismatch."):
+                    await self.report(**data)
+        # The pinned posting passes the check and reaches the evaluation input.
+        reached = RuntimeError("evaluation input reached")
+        with patch.object(self.dispatcher, "evaluation_context", side_effect=reached):
+            with self.assertRaises(RuntimeError) as raised:
+                await self.report(posting_public_id=POSTING_ID)
+        self.assertIs(raised.exception, reached)
+        self.dispatcher.publish_event.assert_not_awaited()
+
+    async def test_session_without_posting_snapshot_accepts_any_posting(self):
+        self.save_posting()
+        await self.prepare(request=False)
+        snap = self.stored_snapshot()
+        with self.assertLogs("services.posting_interview", "INFO"):
+            await self.ask(posting_public_id=POSTING_ID, role="FRONTEND")
+        kwargs = self.manager.call_args.kwargs
+        self.assertEqual((kwargs["essays"], kwargs["role"], kwargs["job"]), ("지원자 서류", "FRONTEND", "DEVELOPER"))
+        self.assertIsNone(kwargs["posting_topics"])
+        self.assertEqual(self.stored_snapshot(), snap)
+        self.assertEqual(self.published(), ["질문"])
+
+    async def test_redelivered_question_with_posting_replays(self):
+        self.save_posting()
+        await self.ask(posting_public_id=POSTING_ID)
+        await self.ask(posting_public_id=POSTING_ID)
+        self.assertEqual(self.manager.call_count, 1)
+        self.assertEqual(self.published(), ["질문", "질문"])
+        self.assertEqual(self.saved_count(), 1)
+
+    async def test_question_without_posting_keeps_request_role(self):
+        self.save_posting()
+        await self.ask(role="FRONTEND", job="요청 직군")
+        kwargs = self.manager.call_args.kwargs
+        self.assertEqual((kwargs["role"], kwargs["job"]), ("FRONTEND", "요청 직군"))
+        self.assertEqual(kwargs["essays"], "Q: 지원 동기\nA: 지원자 서류")
+        self.assertEqual(kwargs["posting_topics"], [])
+        self.assertEqual(self.stored_snapshot()["posting"]["source"], "APPLICANT")
+
+
 # Child-process classes replace models.database or need it replaced.
 PARENT_CLASSES = (IsolatedRegression,)
-CHILD_CLASSES = (ContractRegression, TopicRules, PinningRegression)
+CHILD_CLASSES = (ContractRegression, TopicRules, PinningRegression, HandlerRegression)
 
 
 def load_tests(loader, tests, pattern):
