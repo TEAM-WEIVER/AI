@@ -150,6 +150,7 @@ class InterviewQuestionRequestedData(BaseModel):
     job: str
     role: str
     last_interview: LastInterview
+    posting_public_id: Optional[UUID4] = None
 
 class InterviewQuestionRequestedEvent(EventEnvelope[InterviewQuestionRequestedData]):
     event_type: Literal[EventType.INTERVIEW_QUESTION_REQUESTED]
@@ -196,6 +197,7 @@ class InterviewTranscriptSavedEvent(EventEnvelope[InterviewTranscriptSavedData])
 class InterviewReportRequestedData(BaseModel):
     applicant_id: int
     interview_session_id: str
+    posting_public_id: Optional[UUID4] = None
 
 class InterviewReportRequestedEvent(EventEnvelope[InterviewReportRequestedData]):
     event_type: Literal[EventType.INTERVIEW_REPORT_REQUESTED]

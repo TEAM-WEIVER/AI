@@ -9,9 +9,13 @@ from modules.portfolio_context import ensure_context_budget
 
 def request_sha256(data):
     last = getattr(data, "last_interview", None)
-    return hashlib.sha256(dump({"sequence": data.sequence, "applicant_id": data.applicant_id,
+    payload = {"sequence": data.sequence, "applicant_id": data.applicant_id,
         "last_question_code": data.last_question_code, "job": data.job, "role": data.role,
-        "question": getattr(last, "question", None), "answer": getattr(last, "answer", None)}).encode()).hexdigest()
+        "question": getattr(last, "question", None), "answer": getattr(last, "answer", None)}
+    posting = getattr(data, "posting_public_id", None)
+    if posting is not None:  # a request without a posting keeps its pre-③ digest
+        payload["posting_public_id"] = str(posting)
+    return hashlib.sha256(dump(payload).encode()).hexdigest()
 
 
 def assert_question_redelivery(saved, data):

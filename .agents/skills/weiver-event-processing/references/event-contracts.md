@@ -37,6 +37,12 @@ itself when none is stored but sends no ① reply. Spring draws the ② screen f
 reply alone, because requirement ids can change when ① re-analyzes the posting.
 A `FAILED` result is never stored, so a redelivery can still succeed.
 
+`INTERVIEW_QUESTION_REQUESTED` and `INTERVIEW_REPORT_REQUESTED` take an optional
+`posting_public_id` (WEI-16 ③). With it, the interview pins the applicant's ②
+posting-scoped analysis, then ①, to that posting for the whole session; a later request
+naming a different posting than the pinned one is rejected. Without it (null), behavior
+is unchanged. The question request digest includes the id only when it is present.
+
 Problems with the portfolio file itself (`PortfolioProcessingError.issue`) are
 not failures: the analysis finishes with `portfolio_status=unavailable` and
 `portfolio_issue`. S3 download failures (`PortfolioDownloadError`) and
