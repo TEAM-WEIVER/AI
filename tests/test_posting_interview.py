@@ -54,6 +54,15 @@ class ContractRegression(unittest.TestCase):
         with self.assertRaises(ValidationError):
             parse(q)
 
+    def test_non_v4_posting_id_parses_for_both_requests(self):
+        from pydantic import ValidationError
+        for value in ("01890a5d-ac96-774b-bcce-b302099a8057", "c232ab00-9414-11ec-b3c8-9f6bdeced846"):
+            with self.subTest(value=value):
+                self.assertEqual(str(parse(question_body(posting_public_id=value)).data.posting_public_id), value)
+                self.assertEqual(str(parse(report_body(posting_public_id=value)).data.posting_public_id), value)
+        with self.assertRaises(ValidationError):
+            parse(report_body(posting_public_id="not-a-uuid"))
+
     def test_request_digest_ignores_a_missing_posting_id(self):
         from services.interview_evidence import request_sha256
         base = parse(question_body()).data
@@ -442,6 +451,27 @@ class HandlerRegression(PinningFixture):
                 await self.report(posting_public_id=POSTING_ID)
         self.assertIs(raised.exception, reached)
         self.dispatcher.publish_event.assert_not_awaited()
+
+    async def test_session_pinned_with_null_posting_accepts_a_later_id(self):
+        from unittest.mock import patch
+        self.save_posting()
+        await self.ask()
+        snap = self.stored_snapshot()
+        self.assertEqual((snap["posting"]["source"], snap["posting"]["requested_posting_public_id"]),
+                         ("APPLICANT", None))
+        await self.ask(event_id="iq-2", **self.second(POSTING_ID))
+        self.assertEqual(self.manager.call_count, 2)
+        self.assertEqual(self.published(), ["질문", "질문"])
+        self.assertEqual(self.stored_snapshot(), snap)
+        self.db.add(self.models.InterviewTranscript(interview_session_id=SESSION_ID, applicant_id=42,
+                                                    skill_interview={"turns": []}, culture_interview={"turns": []}))
+        self.db.commit()
+        reached = RuntimeError("evaluation input reached")
+        with patch.object(self.dispatcher, "evaluation_context", side_effect=reached):
+            with self.assertRaises(RuntimeError) as raised:
+                await self.report(posting_public_id=POSTING_ID)
+        self.assertIs(raised.exception, reached)
+        self.assertEqual(self.stored_snapshot(), snap)
 
     async def test_session_without_posting_snapshot_accepts_any_posting(self):
         self.save_posting()

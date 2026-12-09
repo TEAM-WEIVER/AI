@@ -122,13 +122,17 @@ def log_not_pinned(interview_session_id, applicant_id, posting_public_id) -> Non
 def assert_session_posting(db, session_id: str, posting_public_id: str | None) -> None:
     """Later question and report requests must name the posting the session pinned (null included).
 
-    A missing session or a snapshot without `posting` (pinned before ③ or by the internal API) is not checked.
+    A session pinned WITH an id rejects a different id and a null request. A session pinned with a null id
+    (first question sent before Spring started sending it), a missing session, or a snapshot without `posting`
+    (pinned before ③ or by the internal API) is not checked and stays applicant-level.
     """
     from services.portfolio import PortfolioSelectionError
     row = db.query(InterviewSession).filter(InterviewSession.external_session_id == str(session_id)).one_or_none()
     snapshot = row.portfolio_context if row is not None else None
     posting = snapshot.get("posting") if isinstance(snapshot, dict) else None
     if not isinstance(posting, dict):
+        return
+    if posting.get("requested_posting_public_id") is None:
         return
     requested = None if posting_public_id is None else str(posting_public_id)
     if posting.get("requested_posting_public_id") != requested:
