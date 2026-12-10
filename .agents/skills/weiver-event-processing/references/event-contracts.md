@@ -17,9 +17,31 @@ back, retried with backoff, and rejected to the DLQ after the limit.
 
 An `APPLICANT_ANALYSIS_REQUESTED` that exhausts its retries first gets an
 `APPLICANT_ANALYSIS_COMPLETED` with `outcome=FAILED` and `error.stage` /
-`error.code` (`services/analysis_errors.py`), then goes to the DLQ. Immediate
+`error.code` (`services/analysis_errors.py`), then goes to the DLQ. A
+`POSTING_JD_ANALYSIS_REQUESTED` does the same with `POSTING_JD_ANALYSIS_COMPLETED`
+(stage `JD_ANALYSIS`); its idempotency key is `posting_public_id` plus a hash of the
+posting text (`services/posting_jd_analysis.py`), and an older edit arriving late is dropped. Immediate
 rejections and unreadable bodies get no result; Spring's timeout covers them.
+
+`POSTING_ANALYSIS_REQUESTED` (WEI-16 ②, posting-scoped cross analysis) is keyed by
+`posting_public_id` and ordered by `submission_version`, not `occurred_at`
+(`services/posting_analysis.py`): same version and content replays the stored reply
+with the new correlation id; a lower version is dropped without a reply; the same version
+with different content, or a posting owned by another applicant, is rejected to the DLQ
+without a reply; a higher version is re-analyzed and replaces the row. A retry-exhausted
+request gets `POSTING_ANALYSIS_COMPLETED` with `outcome=FAILED` and an `error.stage` of
+`PORTFOLIO_DOWNLOAD`, `PORTFOLIO_ANALYSIS`, `JD_ANALYSIS`, `ANALYSIS` or `PROFILE_SAVE`
+(unknown stages fall back to `ANALYSIS`) and a code of `S3_DOWNLOAD_FAILED`, `LLM_UNAVAILABLE`, `DB_ERROR` or
+`INTERNAL`. `requirement_coverage` is empty unless `jd_status=OK`. ② runs the ① analysis
+itself when none is stored but sends no ① reply. Spring draws the ② screen from the ②
+reply alone, because requirement ids can change when ① re-analyzes the posting.
 A `FAILED` result is never stored, so a redelivery can still succeed.
+
+`INTERVIEW_QUESTION_REQUESTED` and `INTERVIEW_REPORT_REQUESTED` take an optional
+`posting_public_id` (WEI-16 ③). With it, the interview pins the applicant's ②
+posting-scoped analysis, then ①, to that posting for the whole session; a later request
+naming a different posting than the pinned one is rejected. Without it (null), behavior
+is unchanged. The question request digest includes the id only when it is present.
 
 Problems with the portfolio file itself (`PortfolioProcessingError.issue`) are
 not failures: the analysis finishes with `portfolio_status=unavailable` and

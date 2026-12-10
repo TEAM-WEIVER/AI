@@ -16,6 +16,8 @@ from modules.portfolio_projects import build_projects
 from modules.portfolio_starters import DirectStarterQuestionPipeline
 from services.analysis_errors import analysis_stage
 from modules.portfolio_selection import FLOW_VERSION, PortfolioQuestionPlanner, eligible_candidates
+from modules.posting_focus import jd_topics, pick_interview_topics
+from services import posting_interview
 
 
 class PortfolioSelectionError(ValueError):
@@ -39,6 +41,7 @@ class PortfolioInterviewContext:
     starters: list[dict]
     flow_version: str | None = None
     selection: dict | None = None
+    posting: dict | None = None
 
     @property
     def portfolio_question_number(self):
@@ -242,13 +245,15 @@ def _context(row):
     size = value.get("technical_question_count")
     version = value.get("flow_version")
     mixed = version == FLOW_VERSION
+    posting = value.get("posting")
     if (type(size) is not int or not 1 <= size <= 30
+            or posting is not None and not isinstance(posting, dict)
             or version not in (None, FLOW_VERSION)
             or mixed and (size != 3 or len(value["starters"]) > 1)
             or not mixed and value["starters"] and len(value["starters"]) != size):
         raise PortfolioSelectionError("Interview portfolio snapshot is invalid.")
     return PortfolioInterviewContext(row.external_session_id, row.user_id, size, value.get("profile_text", ""),
-        deepcopy(value["starters"]), version, deepcopy(value.get("selection")))
+        deepcopy(value["starters"]), version, deepcopy(value.get("selection")), deepcopy(posting))
 
 
 def _check_selection(context, applicant_id, count, starter_ids):
@@ -293,26 +298,60 @@ def _interview_selection_input(db, applicant_id, session_id, count, starter_ids)
     return {"candidates": candidates}
 
 
-async def prepare_interview_context(db, applicant_id, session_id, profile_text, *, role="", job="", count=None, starter_ids=None):
+def _posting_topics(posting, has_portfolio):
+    # Technical slots that are not the portfolio question (number 3 when a starter exists).
+    numbers = [1, 2] if has_portfolio else [1, 2, 3]
+    if posting.source == posting_interview.POSTING_ANALYSIS:
+        return pick_interview_topics(posting.focus, posting.sources, numbers, has_portfolio)
+    if posting.source == posting_interview.JD_ANALYSIS:
+        return jd_topics(posting.requirements, numbers)
+    return []
+
+
+async def prepare_interview_context(db, applicant_id, session_id, profile_text, *, role="", job="", count=None,
+                                    starter_ids=None, posting_request: posting_interview.PostingRequest | None = None):
     """Read detached candidates, plan off-loop, then freeze under a short DB lock.
 
     The caller commits this snapshot before requesting the first interview question.
     A PDF replaced during selection does not mutate the captured source version.
+    With a posting request, a new session also pins the posting input (② → ① → applicant);
+    an existing snapshot is returned unchanged.
     """
     inputs = await run_db_task(_interview_selection_input, db, applicant_id, str(session_id), count, starter_ids)
-    if "context" in inputs:
-        return inputs["context"]
-    if inputs.get("legacy"):
-        return await run_db_task(select_questions, db, applicant_id, session_id, profile_text)
-    planner = PortfolioQuestionPlanner()
-    plan = await asyncio.to_thread(planner.forward, inputs["candidates"], role=role, job=job)
-    if starter_ids is not None:
-        plan["selection"]["strategy"] = "explicit_selection"
-    return await run_db_task(select_questions, db, applicant_id, session_id, profile_text,
-        count=count, starter_ids=starter_ids, planned_selection=plan)
+    if "context" in inputs or inputs.get("legacy"):
+        context = inputs.get("context") or await run_db_task(select_questions, db, applicant_id, session_id, profile_text)
+        if posting_request is not None and posting_request.posting_public_id is not None and context.posting is None:
+            posting_interview.log_not_pinned(session_id, applicant_id, posting_request.posting_public_id)
+        return context
+    posting = None
+    if posting_request is not None:
+        posting = await run_db_task(posting_interview.resolve_posting_input, db, applicant_id, posting_request)
+    if posting is not None and posting.source == posting_interview.POSTING_ANALYSIS:
+        # ② already ranked its projects by posting relevance; no selection model call.
+        plan = {"starters": deepcopy(posting.starters), "selection": {
+            "strategy": posting_interview.SELECTION_STRATEGY,
+            "posting_public_id": posting.requested_posting_public_id,
+            "candidate_ids": [s["starter_id"] for s in posting.starters]}}
+        profile_text = posting.profile_text
+    else:
+        if posting is not None:
+            role, job = posting.role or role, posting.job or job
+        planner = PortfolioQuestionPlanner()
+        plan = await asyncio.to_thread(planner.forward, inputs["candidates"], role=role, job=job)
+        if starter_ids is not None:
+            plan["selection"]["strategy"] = "explicit_selection"
+    pinned = None
+    if posting is not None:
+        pinned = posting_interview.posting_snapshot(posting, _posting_topics(posting, bool(plan["starters"])))
+    context = await run_db_task(select_questions, db, applicant_id, session_id, profile_text,
+        count=count, starter_ids=starter_ids, planned_selection=plan, posting=pinned)
+    if context.posting is not None:
+        posting_interview.log_pinned(context.interview_session_id, applicant_id, context.posting)
+    return context
 
 
-def select_questions(db, applicant_id, session_id, profile_text, count=None, starter_ids=None, *, planned_selection=None):
+def select_questions(db, applicant_id, session_id, profile_text, count=None, starter_ids=None, *, planned_selection=None,
+                     posting=None):
     session_id = str(session_id)
     if count is not None and (type(count) is not int or not 1 <= count <= 30):
         raise PortfolioSelectionError("Question count must be between 1 and 30.")
@@ -358,6 +397,8 @@ def select_questions(db, applicant_id, session_id, profile_text, count=None, sta
     snapshot = {"technical_question_count": size, "profile_text": profile_text, "starters": starters}
     if planned_selection is not None and not previous:
         snapshot.update(flow_version=FLOW_VERSION, selection=deepcopy(planned_selection["selection"]))
+    if posting is not None and not previous:
+        snapshot["posting"] = deepcopy(posting)
     row = InterviewSession(user_id=applicant_id, external_session_id=session_id, portfolio_context=snapshot)
     try:
         with db.begin_nested():

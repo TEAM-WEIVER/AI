@@ -1,41 +1,119 @@
+"""Skill name normalization over `models.skill_graph`.
+
+Lookup keys ignore case, full-width forms, spaces, dots, hyphens, underscores and
+slashes, so "Spring Boot", "springboot" and "spring-boot" meet, while "C++" and
+"C#" keep their symbols. Names missing from the graph keep their own spelling
+(only whitespace is tidied) instead of being title-cased.
+"""
+import re
+import unicodedata
+from typing import NamedTuple
+
 from models.skill_graph import IT_SKILL_GRAPH
+
+_KEY_STRIP = re.compile(r"[\s.\-_/·]+")
+
+
+class SkillMatch(NamedTuple):
+    canonical: str
+    category: str
+
+
+def skill_key(name) -> str:
+    """Comparison key for a skill name or a stretch of text."""
+    return _KEY_STRIP.sub("", unicodedata.normalize("NFKC", str(name or "")).lower())
+
+
+def _index(graph):
+    by_key, keys_of = {}, {}
+    for alias, canonical in graph["aliases"].items():
+        key = skill_key(alias)
+        if not key:
+            continue
+        if by_key.get(key, canonical) != canonical:
+            raise ValueError(f"skill alias key {key!r} maps to {by_key[key]!r} and {canonical!r}")
+        by_key[key] = canonical
+        keys_of.setdefault(canonical, set()).add(key)
+    for canonical in graph["relations"]:
+        key = skill_key(canonical)
+        by_key.setdefault(key, canonical)
+        keys_of.setdefault(canonical, set()).add(key)
+    return by_key, keys_of
+
+
+_BY_KEY, _KEYS_OF = _index(IT_SKILL_GRAPH)
+
+
+def lookup_skill(name) -> SkillMatch | None:
+    """Canonical name and category for a known skill, else None. "LLM APIs" falls back to "LLM API"."""
+    key = skill_key(name)
+    canonical = _BY_KEY.get(key)
+    if canonical is None and len(key) > 3 and key.endswith("s"):
+        canonical = _BY_KEY.get(key[:-1])
+    if canonical is None:
+        return None
+    return SkillMatch(canonical, IT_SKILL_GRAPH["relations"][canonical]["category"])
+
+
+def split_skill_names(name) -> list[str]:
+    """Split "Unix/Linux" or "Java, Spring" into parts when the whole is unknown and a part is known."""
+    text = str(name or "").strip()
+    if not text or lookup_skill(text):
+        return [text] if text else []
+    parts = [p.strip() for p in re.split(r"[/,]", text) if p.strip()]
+    if len(parts) > 1 and any(lookup_skill(p) for p in parts):
+        return parts
+    return [text]
+
+
+def canonical_skill(name) -> str | None:
+    """Canonical name for a known skill; unknown names keep their spelling (whitespace tidied)."""
+    match = lookup_skill(name)
+    if match:
+        return match.canonical
+    cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(name or ""))).strip()
+    return cleaned or None
+
+
+def skill_keys(name) -> set[str]:
+    """Every lookup key (canonical and aliases) of a skill, or the name's own key if unknown."""
+    match = lookup_skill(name)
+    if match:
+        return set(_KEYS_OF[match.canonical])
+    key = skill_key(name)
+    return {key} if key else set()
+
+
+def related_tags(canonical: str) -> list[str]:
+    info = IT_SKILL_GRAPH["relations"].get(canonical) or {}
+    return list(info.get("tags", []))
+
 
 class normalize:
     @staticmethod
-    def IT_skills(keywords: list[str]) -> set[str]:
-        # 1. 직접 언급된 표준 태그
-        canonical_tags = set()
-        # 검색용 전체 태그
-        searchable_index_tags = set()
+    def IT_skills(keywords) -> tuple[list[str], list[str]]:
+        """Return (canonical tags, searchable tags) in first-seen order without duplicates.
 
-        for keyword in keywords:
-            # 1. 정규화 (소문자, 공백 제거)
-            cleaned_keyword = keyword.lower().strip()
+        Canonical tags are the keywords mapped to graph names. Searchable tags add each
+        skill's related tags for keyword matching.
+        """
+        canonical_tags, searchable_index_tags, seen, seen_search = [], [], set(), set()
 
-            # 2. 별칭 조회 (Alias Lookup) -> 표준 스킬명(canonical_name) 찾기
-            canonical_name = IT_SKILL_GRAPH["aliases"].get(cleaned_keyword)
+        def add(target, seen_keys, tag):
+            key = skill_key(tag)
+            if key and key not in seen_keys:
+                seen_keys.add(key)
+                target.append(tag)
 
-            # 3. 별칭에 없는 키워드 처리 (e.g., "리더십", "소통")
-            if not canonical_name:
-                # 3-1. relations에 바로 표준명이 있는지 확인 (e.g., "Java"가 바로 입력된 경우)
-                if cleaned_keyword.title() in IT_SKILL_GRAPH["relations"]:
-                    canonical_name = cleaned_keyword.title()
-                # 3-2. 그래프에 아예 없는 단어면, 원본 키워드를 그대로 태그로 사용
-                else:
-                    # 첫 글자를 대문자로 변환하여 태그로 추가 (일관성)
-                    canonical_tags.add(keyword.title())
-                    searchable_index_tags.add(keyword.title())
-                    continue # 다음 키워드로 넘어감
-
-            # 4. 관계 조회 (Relation Lookup) -> 확장 태그 가져오기
-            # 4-1. 표준 스킬명 자체를 태그에 추가
-            canonical_tags.add(canonical_name)
-            searchable_index_tags.add(canonical_name)
-            
-            # 4-2. 표준 스킬명에 연결된 관련 태그들 추가
-            skill_info = IT_SKILL_GRAPH["relations"].get(canonical_name)
-            
-            if skill_info and "tags" in skill_info:
-                searchable_index_tags.update(skill_info["tags"])
-
+        for keyword in keywords or []:
+            if not isinstance(keyword, str):
+                continue
+            for part in split_skill_names(keyword):
+                canonical = canonical_skill(part)
+                if not canonical:
+                    continue
+                add(canonical_tags, seen, canonical)
+                add(searchable_index_tags, seen_search, canonical)
+                for tag in related_tags(canonical):
+                    add(searchable_index_tags, seen_search, canonical_skill(tag))
         return canonical_tags, searchable_index_tags

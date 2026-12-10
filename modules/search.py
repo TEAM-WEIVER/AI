@@ -30,7 +30,8 @@ class SoftMatch:
 
         stmt = (
             select(UserSkillKeyword.user_id, match_count)
-            .filter(UserSkillKeyword.skill_tag.in_(searchable_index_tags))
+            # 소문자로 비교: 예전 정규화가 남긴 표기(Javascript, Postgresql)도 맞춘다.
+            .filter(func.lower(UserSkillKeyword.skill_tag).in_(list({tag.lower() for tag in searchable_index_tags})))
             .group_by(UserSkillKeyword.user_id)
             .order_by(desc(match_count)) # '일치 개수'가 많은 순서로 정렬
             .limit(100)

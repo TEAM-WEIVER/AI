@@ -51,3 +51,6 @@
 ## 보안
 
 `.env*`, `*.pem`, `*.db`, `mlruns/`, `logs/`, `tests/assets/`의 후보자 PDF는 읽거나 출력하거나 커밋하지 않는다.
+
+`tests/` 바로 아래 `test_*.py`는 CI가 돌리는 단위 테스트라 커밋된다. 로컬 실험·벤치마크·후보자 자료·로컬 전용 테스트는
+gitignore된 `tests/` 하위 폴더(`tests/local/`, `tests/benchmarks/` 등)에 둔다.

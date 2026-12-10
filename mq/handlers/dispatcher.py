@@ -3,7 +3,7 @@ from copy import deepcopy
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import Iterable, get_args
 
 import aio_pika
 from sqlalchemy.orm import Session
@@ -42,6 +42,13 @@ from models.event_queue import (
     MatchingCompletedData,
     MatchingCompletedEvent,
     MatchingRequestedEvent,
+    PostingAnalysisCompletedData,
+    PostingAnalysisCompletedEvent,
+    PostingAnalysisError,
+    PostingAnalysisRequestedEvent,
+    PostingJdAnalysisCompletedData,
+    PostingJdAnalysisCompletedEvent,
+    PostingJdAnalysisRequestedEvent,
 )
 from models.schemas import Essay, InterviewData, Turn
 from modules.embedding import Embedding
@@ -58,8 +65,11 @@ from modules.search import SoftMatch
 from mq.producer import publish_event
 from services.worker import calculate_culture_axis, calculate_culture_embedding, calculate_skill_embedding
 from services.portfolio import prepare_portfolio, prepare_interview_context, session_starters, question_source_context, evaluation_context, assert_session_owner, run_db_task
-from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint
+from services.applicant_analysis import prepare_submission, complete_submission, submission_fingerprint, extract_submission_document
 from services.analysis_errors import analysis_stage, failure_reason
+from services import posting_analysis, posting_jd_analysis
+from services.posting_interview import PostingRequest, assert_session_posting
+from modules.portfolio_documents import document_from_text
 from services.interview_evidence import assert_question_redelivery, prepare_live_evidence, generated_context
 
 
@@ -82,6 +92,10 @@ async def dispatch_event(raw_body: bytes, db: Session, channel: aio_pika.abc.Abs
                 await handle_jd_analysis(event, db, channel)
             case EventType.APPLICANT_ANALYSIS_REQUESTED:
                 await handle_applicant_analysis(event, db, channel)
+            case EventType.POSTING_JD_ANALYSIS_REQUESTED:
+                await handle_posting_jd_analysis(event, db, channel)
+            case EventType.POSTING_ANALYSIS_REQUESTED:
+                await handle_posting_analysis(event, db, channel)
             case EventType.MATCHING_REQUESTED:
                 await handle_matching(event, db, channel)
             case EventType.INTERVIEW_QUESTION_REQUESTED:
@@ -200,16 +214,9 @@ async def handle_applicant_analysis(
         await _publish_applicant_analysis(request_event, result, channel)
         return
 
-    turns = _essay_turns(essays, fallback_text=profile_text)
-    if awards and any(item.get("question") or item.get("answer") for item in essays):
-        # Include awards in the existing extraction call, without another call.
-        turns[0] = Turn(question=turns[0].question,
-            answer=f"{turns[0].answer}\n\n[수상 이력]\n{_award_text(awards)}")
+    turns = _document_turns(essays, awards, profile_text)
     if analysis.source_kind!="profile":
-        turns.append(Turn(
-            question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?",
-            answer=analysis.portfolio_text,
-        ))
+        turns.append(_portfolio_turn(analysis.portfolio_text))
         profile_text = f"{profile_text}\n\n{analysis.portfolio_text}"
     user_provided_tags, skill_tags = await _extract_and_store_skill_tags(db, data.applicant_id, turns)
 
@@ -221,11 +228,146 @@ async def handle_applicant_analysis(
     await _publish_applicant_analysis(request_event, result, channel)
 
 
+async def handle_posting_jd_analysis(
+    request_event: PostingJdAnalysisRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    with analysis_stage("JD_ANALYSIS"):
+        found = await run_db_task(posting_jd_analysis.find_result, db, request_event)
+        if found.obsolete:
+            await run_db_task(db.rollback)
+            logger.info("Dropped an older posting edit. context=%s", _event_log_context(request_event))
+            return
+        result = found.completed_result
+        # Commit a replay's ordering point; otherwise end the lookup before the slow model call.
+        await run_db_task(db.commit if result is not None else db.rollback)
+        if result is None:
+            analysis, version = await asyncio.to_thread(posting_jd_analysis.analyze_posting, request_event.data)
+            result = await run_db_task(posting_jd_analysis.save_result, db, request_event, analysis, version)
+            if result is None:
+                await run_db_task(db.rollback)
+                logger.info("Dropped an older posting edit. context=%s", _event_log_context(request_event))
+                return
+            await run_db_task(db.commit)
+    await _publish_posting_jd_analysis(request_event, PostingJdAnalysisCompletedData.model_validate(result), channel)
+
+
+async def handle_posting_analysis(
+    request_event: PostingAnalysisRequestedEvent,
+    db: Session,
+    channel: aio_pika.abc.AbstractChannel,
+):
+    from modules.posting_focus import interview_focus, rank_projects
+    from modules.requirement_coverage import build_units
+    data = request_event.data
+    # 1. A stored answer for this submission is replayed; an older submission is dropped.
+    with analysis_stage("PROFILE_SAVE"):
+        found = await run_db_task(posting_analysis.find_stored, db, request_event)
+        await run_db_task(db.rollback)  # resolve_jd needs no open transaction.
+    if found.obsolete:
+        logger.info("Dropped an older posting submission. context=%s", _event_log_context(request_event))
+        return
+    if found.completed_result is not None:
+        await _publish_posting_analysis(
+            request_event, PostingAnalysisCompletedData.model_validate(found.completed_result), channel)
+        return
+
+    # 2. The ① JD analysis for this request's posting text (stored or analyzed now).
+    jd = await posting_analysis.resolve_jd(db, request_event)
+    # 3. Portfolio PDF text. A file problem falls back to the resume and essay.
+    status, document, issue = await extract_submission_document(request_event)
+    # 4. Documents as numbered units for the judge.
+    essays = [item.model_dump() for item in data.essay]
+    awards = [item.model_dump() for item in data.awards]
+    profile_text = _build_profile_text([item.model_dump() for item in data.educations],
+        [item.model_dump() for item in data.experiences], list(data.certifications), essays, awards)
+    units, truncated = build_units(data, document)
+    # 5. Requirement coverage, only for a posting with requirements.
+    if jd["jd_status"] == "OK" and jd["requirements"]:
+        with analysis_stage("ANALYSIS"):
+            coverage, judge_version = await asyncio.to_thread(
+                posting_analysis.judge_coverage, jd["requirements"], units)
+    else:
+        coverage, judge_version = [], "skipped"
+    # 6. Portfolio projects with one starter question each.
+    with analysis_stage("PORTFOLIO_ANALYSIS"):
+        source = document or document_from_text(profile_text, "profile")
+        projects = await asyncio.to_thread(posting_analysis.generate_portfolio_projects, source)
+    # 7. Document skill tags, stored on the posting row only.
+    turns = _document_turns(essays, awards, profile_text)
+    portfolio_text = "\n\n".join(p["content"] for p in projects)
+    if status == "pdf" and portfolio_text:
+        turns.append(_portfolio_turn(portfolio_text))
+    user_provided_tags, skill_tags = await _extract_skill_tags(turns)
+    skill_tags = skill_tags or user_provided_tags
+    # 8. Interview topics and project order.
+    focus = interview_focus(coverage, jd["tech_stack"], user_provided_tags)
+    projects = rank_projects(projects, coverage, jd["tech_stack"], units)
+    # 9. Store, then commit before replying.
+    record = posting_analysis.analysis_record(
+        request_event, jd=jd, units_truncated=truncated, coverage=coverage, judge_version=judge_version,
+        focus=focus, projects=projects, skill_tags=skill_tags, portfolio_status=status, portfolio_issue=issue,
+        profile_text=profile_text)
+    with analysis_stage("PROFILE_SAVE"):
+        result = await run_db_task(posting_analysis.save_analysis, db, request_event, record)
+        if result is None:
+            await run_db_task(db.rollback)
+            logger.info("Dropped an older posting submission. context=%s", _event_log_context(request_event))
+            return
+        await run_db_task(db.commit)
+    # 10. Reply.
+    await _publish_posting_analysis(request_event, PostingAnalysisCompletedData.model_validate(result), channel)
+
+
+async def _publish_posting_analysis(request_event, result, channel):
+    response_event = PostingAnalysisCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.POSTING_ANALYSIS_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=result,
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(EventType.POSTING_ANALYSIS_COMPLETED))
+
+
+_POSTING_FAILURE_STAGES = get_args(PostingAnalysisError.model_fields["stage"].annotation)
+_POSTING_FAILURE_CODES = get_args(PostingAnalysisError.model_fields["code"].annotation)
+
+
+async def _publish_posting_jd_analysis(request_event, result, channel):
+    response_event = PostingJdAnalysisCompletedEvent(
+        event_id=_new_event_id(),
+        event_type=EventType.POSTING_JD_ANALYSIS_COMPLETED,
+        correlation_id=request_event.event_id,
+        occurred_at=_now(),
+        data=result,
+    )
+    await publish_event(channel, response_event, routing_key=_routing_key(EventType.POSTING_JD_ANALYSIS_COMPLETED))
+
+
 async def publish_analysis_failure(raw_body, error, channel):
-    """Tell Spring an applicant analysis failed for good. Other events and unreadable bodies get no result."""
+    """Tell Spring an applicant or posting analysis failed for good. Other events and unreadable bodies get no result."""
     try:
         request_event = EventParser.validate_json(raw_body)
     except Exception:
+        return
+    if request_event.event_type == EventType.POSTING_JD_ANALYSIS_REQUESTED:
+        _, code = failure_reason(error)
+        result = PostingJdAnalysisCompletedData(
+            applicant_id=request_event.data.applicant_id, posting_public_id=request_event.data.posting_public_id,
+            outcome="FAILED", error={"stage": "JD_ANALYSIS",
+                                     "code": code if code in ("LLM_UNAVAILABLE", "DB_ERROR") else "INTERNAL"})
+        await _publish_posting_jd_analysis(request_event, result, channel)
+        return
+    if request_event.event_type == EventType.POSTING_ANALYSIS_REQUESTED:
+        stage, code = failure_reason(error)
+        result = PostingAnalysisCompletedData(
+            applicant_id=request_event.data.applicant_id, posting_public_id=request_event.data.posting_public_id,
+            submission_version=request_event.data.submission_version, outcome="FAILED",
+            error={"stage": stage if stage in _POSTING_FAILURE_STAGES else "ANALYSIS",
+                   "code": code if code in _POSTING_FAILURE_CODES else "INTERNAL"})
+        await _publish_posting_analysis(request_event, result, channel)
         return
     if request_event.event_type != EventType.APPLICANT_ANALYSIS_REQUESTED:
         return
@@ -309,6 +451,7 @@ async def handle_interview_question(
 ):
     data = request_event.data
     assert_session_owner(db,data.applicant_id,data.interview_session_id)
+    assert_session_posting(db, data.interview_session_id, _posting_id(data))
     session_id = str(data.interview_session_id)
     saved_question = db.query(InterviewQuestion).filter(
         InterviewQuestion.interview_session_id == session_id,
@@ -417,6 +560,7 @@ async def handle_interview_report(
 ):
     data = request_event.data
     assert_session_owner(db,data.applicant_id,data.interview_session_id)
+    assert_session_posting(db, data.interview_session_id, _posting_id(data))
     transcript = db.query(InterviewTranscript).filter(
         InterviewTranscript.interview_session_id == data.interview_session_id
     ).one_or_none()
@@ -587,6 +731,7 @@ def _event_log_context(event) -> dict[str, object]:
     for field_name in (
         "applicant_id",
         "submission_version",
+        "posting_public_id",
         "jd_id",
         "company_id",
         "interview_session_id",
@@ -743,6 +888,20 @@ def _essay_turns(essays: list[dict], fallback_text: str | None = None) -> list[T
     return turns
 
 
+def _document_turns(essays: list[dict], awards: list[dict], profile_text: str) -> list[Turn]:
+    """Skill extraction turns for the essays (or the profile text), with the awards in the first turn."""
+    turns = _essay_turns(essays, fallback_text=profile_text)
+    if awards and any(item.get("question") or item.get("answer") for item in essays):
+        # Include awards in the existing extraction call, without another call.
+        turns[0] = Turn(question=turns[0].question,
+            answer=f"{turns[0].answer}\n\n[수상 이력]\n{_award_text(awards)}")
+    return turns
+
+
+def _portfolio_turn(portfolio_text: str) -> Turn:
+    return Turn(question="포트폴리오에 기재된 프로젝트 경험과 직접 사용한 기술은 무엇인가요?", answer=portfolio_text)
+
+
 def _essay_models(essays: list[dict]) -> list[Essay]:
     return [
         Essay(question=item.get("question", ""), answer=item.get("answer", ""))
@@ -810,6 +969,13 @@ async def _extract_and_store_skill_tags(
     user_id: int,
     turns: Iterable[Turn],
 ) -> tuple[list[str], list[str]]:
+    user_provided_tags, skill_tags = await _extract_skill_tags(turns)
+    _upsert_skill_tags(db, user_id, skill_tags)
+    return user_provided_tags, skill_tags
+
+
+async def _extract_skill_tags(turns: Iterable[Turn]) -> tuple[list[str], list[str]]:
+    """(canonical tags, searchable index tags) from the turns, deduplicated. One model call per turn."""
     user_provided_tags: list[str] = []
     skill_tags: list[str] = []
 
@@ -824,27 +990,26 @@ async def _extract_and_store_skill_tags(
         user_provided_tags.extend(canonical_tags)
         skill_tags.extend(searchable_index_tags)
 
-    user_provided_tags = _dedupe(user_provided_tags)
-    skill_tags = _dedupe(skill_tags)
-    _upsert_skill_tags(db, user_id, skill_tags)
-    return user_provided_tags, skill_tags
+    return _dedupe(user_provided_tags), _dedupe(skill_tags)
 
 
 def _upsert_skill_tags(db: Session, user_id: int, skill_tags: list[str]):
     if not skill_tags:
         return
 
-    existing_tags = set(
-        db.query(UserSkillKeyword.skill_tag)
+    # 대소문자만 다른 태그(예전 표기 Javascript 등)는 같은 태그로 보고 다시 넣지 않는다.
+    seen = {
+        tag.lower()
+        for (tag,) in db.query(UserSkillKeyword.skill_tag)
         .filter(UserSkillKeyword.user_id == user_id)
         .all()
-    )
-    existing_tags = {tag for (tag,) in existing_tags}
-    db.add_all([
-        UserSkillKeyword(user_id=user_id, skill_tag=tag)
-        for tag in skill_tags
-        if tag not in existing_tags
-    ])
+    }
+    new_rows = []
+    for tag in skill_tags:
+        if tag.lower() not in seen:
+            seen.add(tag.lower())
+            new_rows.append(UserSkillKeyword(user_id=user_id, skill_tag=tag))
+    db.add_all(new_rows)
 
 
 def _dedupe(values: Iterable[str]) -> list[str]:
@@ -870,20 +1035,22 @@ async def _generate_interview_question(
     session_id = str(data.interview_session_id)
     profile = _get_profile_or_retry(db, data.applicant_id)
     essays = _essay_text(profile.essays) or _profile_text(profile)
-    context=await prepare_interview_context(db,data.applicant_id,session_id,essays,role=data.role,job=data.job)
+    context=await prepare_interview_context(db,data.applicant_id,session_id,essays,role=data.role,job=data.job,
+        posting_request=PostingRequest(_posting_id(data)))
     # Release the snapshot lock before planning/generating the first live question.
     # If generation fails, a retry still reuses the same selected project.
     await run_db_task(db.commit)
     starters=session_starters(db,context)
     essays=context.profile_text
+    posting = context.posting or {}
     asked_questions = _asked_interview_questions(db, session_id, data.sequence)
     live = await run_db_task(prepare_live_evidence, db, data)
     question_manager = InterviewQuestionManager(
         db=db,
         session_id=0,
-        job=data.job,
+        job=posting.get("job") or data.job,
         essays=essays,
-        role=data.role,
+        role=posting.get("role") or data.role,
         name=data.applicant_name,
         user_id=data.applicant_id,
         technical_question_count=context.technical_question_count,
@@ -891,6 +1058,7 @@ async def _generate_interview_question(
         portfolio_question_number=context.portfolio_question_number,
         assessment_plans=live["plans"], evidence_context=live["evidence_context"],
         evidence_schema=live["evidence_schema"],
+        posting_topics=posting.get("topics"),
     )
     next_code, question = await question_manager.generate_next_question(
         data.last_question_code,
@@ -901,6 +1069,10 @@ async def _generate_interview_question(
     metadata = generated_context(question_source_context(db, data.applicant_id, session_id, next_code),
         question_manager.assessment_plans.get(next_code), live, question_manager.evidence_observations, data)
     return next_code, question, metadata
+
+
+def _posting_id(data) -> str | None:
+    return str(data.posting_public_id) if data.posting_public_id else None
 
 
 def _asked_interview_questions(db: Session, session_id: str, before_sequence: int) -> str:
